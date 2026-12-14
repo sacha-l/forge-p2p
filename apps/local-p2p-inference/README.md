@@ -45,11 +45,68 @@ The same setup works for an air-gapped office with no internet connection at all
 
 | Branch | Role |
 |--------|------|
-| **`main`** (after core merges) / this PR’s core branch | Shared core: llama.cpp RPC layer split, SwarmNL/forge-p2p discovery, forge-ui mesh view. Milestones **M1** and **M2** land here. |
+| **`main`** | Shared core once this PR merges: llama.cpp RPC layer split, SwarmNL/forge-p2p discovery, forge-ui mesh view. Milestones **M1** and **M2** land here. |
 | **`clinic`** | Air-gapped setup docs (offline llama.cpp, models, `cargo vendor`) and the trusted-network privacy narrative for clinics / offices that can’t send data to the cloud. |
-| **`swarm`** | Latency injection and packet-drop tests that simulate drone-mesh conditions — how discovery and layer-split inference behave on lossy, high-latency links. |
+| **`swarm`** | Latency / packet-drop tests for drone-mesh conditions, and a helper mid-pass drop scenario: rediscover survivors over gossip and **retry the whole request** so the prompt still gets an answer (llama.cpp RPC has no in-flight failover). |
 
-Do **not** treat discovery as a separate product repo. Everything lives in `sacha-l/forge-p2p` under `apps/local-p2p-inference`.
+## Architecture
+
+### Components
+
+| Piece | Role |
+|-------|------|
+| **`llama-cli` / `llama-server` (main)** | Loads the GGUF, runs the prompt, spreads layers/KV across local + `--rpc` devices |
+| **`ggml-rpc-server` (helper)** | Exposes CPU/GPU compute over llama.cpp’s RPC TCP port |
+| **`local-p2p-inference` helper/main** | SwarmNL node: gossip announce / collect `host:port`, forge-ui mesh, optional spawn of the binaries above |
+| **`forge-ui`** | Split-pane web UI: app panel + live mesh / event log; dial via Peers tab or localhost/mDNS discovery |
+| **SwarmNL (libp2p)** | Peer dial + gossip topic `p2p-inference` — **not** the model data plane |
+
+### Data flow (inference)
+
+1. User types a prompt on **laptop A (main)**.
+2. Main runs `llama-cli`/`llama-server` with `--rpc` filled from discovered helpers.
+3. Activations / tensor ops for remote layers travel on the **llama.cpp RPC** TCP links to helpers.
+4. Completion tokens return to main’s stdout / server API — still on A.
+
+### Discovery flow
+
+1. Each helper joins gossip topic `p2p-inference` and periodically broadcasts a JSON `HelperAnnounce` (`rpc_host`, `rpc_port`, optional free RAM/VRAM).
+2. Main joins the same topic (after dialing via bootnode, forge-ui dial, or `--dial-peer-id`).
+3. Main dedupes announces and prints/spawns the exact llama.cpp command with `--rpc host:port[,…]`.
+4. forge-ui shows both peers when each process pushes `MeshEvent`s (and when the Peers tab discovers the other UI).
+
+### Trust boundary
+
+```text
+                    ┌──────── trusted LAN (clinic VLAN / home Wi‑Fi) ────────┐
+                    │  prompts + activations stay here; no cloud LLM API     │
+                    │  RPC is unencrypted — insiders on this LAN can snoop  │
+                    └───────────────────────────────────────────────────────┘
+```
+
+“No prompt leaves the room” means **no prompt leaves this LAN**. It does **not** mean activations are confidential from other devices on the same network ([arXiv:2503.09291](https://arxiv.org/abs/2503.09291)).
+
+### Diagram
+
+```mermaid
+flowchart LR
+  subgraph laptopA [Laptop A — main]
+    UI_A[forge-ui :8081]
+    APP_A[local-p2p-inference main]
+    CLI[llama-cli / llama-server]
+    UI_A --- APP_A
+    APP_A -->|spawns with --rpc| CLI
+  end
+  subgraph laptopB [Laptop B — helper]
+    UI_B[forge-ui :8080]
+    APP_B[local-p2p-inference helper]
+    RPC[ggml-rpc-server :50152]
+    UI_B --- APP_B
+    APP_B -->|spawns / announces| RPC
+  end
+  APP_A <-.->|SwarmNL gossip + dial\nHelperAnnounce host:port| APP_B
+  CLI <-->|llama.cpp RPC\nlayer activations| RPC
+```
 
 ## Milestones
 
