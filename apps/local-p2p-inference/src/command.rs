@@ -1,0 +1,163 @@
+//! Build the llama.cpp CLI invocation from discovered RPC endpoints.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::protocol::HelperAnnounce;
+
+/// Which llama.cpp frontend binary to invoke on the main node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LlamaBinary {
+    /// `llama-cli` — one-shot prompt/completion.
+    Cli,
+    /// `llama-server` — HTTP server (still accepts `--rpc`).
+    Server,
+}
+
+impl LlamaBinary {
+    fn as_str(self) -> &'static str {
+        match self {
+            LlamaBinary::Cli => "llama-cli",
+            LlamaBinary::Server => "llama-server",
+        }
+    }
+}
+
+/// Parameters for the main-node inference command.
+#[derive(Debug, Clone)]
+pub struct InferenceCommand {
+    /// Path to the llama.cpp binary directory (or empty to rely on `PATH`).
+    pub bin_dir: Option<PathBuf>,
+    pub binary: LlamaBinary,
+    pub model: PathBuf,
+    pub rpc_endpoints: Vec<String>,
+    pub prompt: String,
+    pub n_predict: i32,
+    pub ctx_size: u32,
+}
+
+impl InferenceCommand {
+    /// Collect `--rpc` endpoints from helper announces (dedupe preserving order).
+    pub fn endpoints_from(announces: &[HelperAnnounce]) -> Vec<String> {
+        let mut out = Vec::new();
+        for a in announces {
+            let ep = a.rpc_endpoint();
+            if !out.contains(&ep) {
+                out.push(ep);
+            }
+        }
+        out
+    }
+
+    /// Absolute or relative path to the binary.
+    pub fn binary_path(&self) -> PathBuf {
+        match &self.bin_dir {
+            Some(dir) => dir.join(self.binary.as_str()),
+            None => PathBuf::from(self.binary.as_str()),
+        }
+    }
+
+    /// Shell-friendly argv string for printing.
+    pub fn display(&self) -> String {
+        let mut parts = vec![
+            format!("{:?}", self.binary_path().display().to_string()),
+            "-m".into(),
+            format!("{:?}", self.model.display().to_string()),
+        ];
+        if !self.rpc_endpoints.is_empty() {
+            parts.push("--rpc".into());
+            parts.push(format!("{:?}", self.rpc_endpoints.join(",")));
+        }
+        parts.push("-p".into());
+        parts.push(format!("{:?}", self.prompt));
+        parts.push("-n".into());
+        parts.push(self.n_predict.to_string());
+        parts.push("-c".into());
+        parts.push(self.ctx_size.to_string());
+        parts.push("--no-display-prompt".into());
+        parts.join(" ")
+    }
+
+    /// Build a [`Command`] ready to spawn (does not start it).
+    pub fn to_command(&self) -> Command {
+        let mut cmd = Command::new(self.binary_path());
+        cmd.arg("-m").arg(&self.model);
+        if !self.rpc_endpoints.is_empty() {
+            cmd.arg("--rpc").arg(self.rpc_endpoints.join(","));
+        }
+        cmd.arg("-p")
+            .arg(&self.prompt)
+            .arg("-n")
+            .arg(self.n_predict.to_string())
+            .arg("-c")
+            .arg(self.ctx_size.to_string())
+            .arg("--no-display-prompt");
+        cmd
+    }
+}
+
+/// Preferred on-disk names for the llama.cpp RPC worker binary.
+///
+/// Upstream renamed `rpc-server` → `ggml-rpc-server`; accept either.
+pub fn rpc_server_binary(bin_dir: Option<&Path>) -> PathBuf {
+    const NAMES: &[&str] = &["ggml-rpc-server", "rpc-server"];
+    if let Some(dir) = bin_dir {
+        for name in NAMES {
+            let p = dir.join(name);
+            if p.exists() {
+                return p;
+            }
+        }
+        return dir.join(NAMES[0]);
+    }
+    PathBuf::from(NAMES[0])
+}
+
+/// Build the helper-side `ggml-rpc-server` / `rpc-server` command.
+pub fn rpc_server_command(bin_dir: Option<&Path>, host: &str, port: u16) -> Command {
+    let mut cmd = Command::new(rpc_server_binary(bin_dir));
+    cmd.arg("-H").arg(host).arg("-p").arg(port.to_string());
+    cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::HelperAnnounce;
+
+    #[test]
+    fn builds_rpc_list_from_announces() {
+        let announces = vec![
+            HelperAnnounce {
+                peer_id: "a".into(),
+                rpc_host: "10.0.0.2".into(),
+                rpc_port: 50052,
+                free_ram_mb: None,
+                free_vram_mb: None,
+            },
+            HelperAnnounce {
+                peer_id: "b".into(),
+                rpc_host: "10.0.0.3".into(),
+                rpc_port: 50052,
+                free_ram_mb: None,
+                free_vram_mb: None,
+            },
+        ];
+        let endpoints = InferenceCommand::endpoints_from(&announces);
+        assert_eq!(endpoints, vec!["10.0.0.2:50052", "10.0.0.3:50052"]);
+
+        let cmd = InferenceCommand {
+            bin_dir: Some(PathBuf::from("/opt/llama/bin")),
+            binary: LlamaBinary::Cli,
+            model: PathBuf::from("model.gguf"),
+            rpc_endpoints: endpoints,
+            prompt: "hi".into(),
+            n_predict: 16,
+            ctx_size: 512,
+        };
+        let display = cmd.display();
+        assert!(display.contains("--rpc"));
+        assert!(display.contains("10.0.0.2:50052,10.0.0.3:50052"));
+        assert!(display.contains("llama-cli"));
+    }
+}
