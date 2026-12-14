@@ -19,12 +19,14 @@ Use unique SwarmNL ports per process if multiple helpers share one box; on separ
 ```bash
 # On helper-a (LAN IP 192.168.50.11)
 ggml-rpc-server -H 192.168.50.11 -p 50152
-# or via the app:
-local-p2p-inference helper \
+# or via the app (from apps/local-p2p-inference):
+cargo run --release -- helper \
   --rpc-host 192.168.50.11 \
   --rpc-port 50152 \
   --spawn-rpc-server \
-  --llama-bin-dir /opt/llama/bin
+  --llama-bin-dir /opt/llama/bin \
+  --tcp-port 53000 \
+  --ui-port 8080
 ```
 
 Announce the **same** host you bind (`--rpc-host`), never `127.0.0.1`, or main will discover an unusable endpoint.
@@ -64,16 +66,19 @@ table inet clinic_p2p {
 ## Main node
 
 ```bash
-local-p2p-inference main \
+cargo run --release -- main \
   --model /models/clinic-instruct.gguf \
+  --prompt "Summarise this note in one sentence." \
   --spawn \
   --llama-bin-dir /opt/llama/bin \
   --dial-peer-id '<helper-a PeerId>' \
   --dial-addr '/ip4/192.168.50.11/tcp/53000' \
-  --wait-for-helpers 2
+  --wait-for-helpers 2 \
+  --tcp-port 53100 \
+  --ui-port 8081
 ```
 
-Main does not take `--rpc-host`; it fills `--rpc` from gossip announces after dialing helpers.
+Main does not take `--rpc-host`; it fills `--rpc` from gossip announces after dialing helpers. Helper CLI uses `--spawn-rpc-server` (not a separate flag name on main).
 
 After both helpers announce, main should print something like:
 
