@@ -21,3 +21,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Local llama.cpp builds and GGUF models (never commit)
+.cache/
