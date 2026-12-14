@@ -19,6 +19,7 @@ Each app lives on its own branch with a full README, build instructions, and tes
 | **Echo Gossip** | [`dev/echo-gossip`](https://github.com/sacha-l/forge-p2p/tree/dev/echo-gossip/apps/echo-gossip) | gossip | Topic join, broadcast, incoming message handling. The simplest SwarmNL app. |
 | **Mesh Chat** | [`dev/mesh-chat`](https://github.com/sacha-l/forge-p2p/tree/dev/mesh-chat/apps/mesh-chat) | gossip | Two peers auto-discover via mDNS, chat over a shared topic, with a dual-view web UI. |
 | **Sovereign Notes** | [`dev/sovereign-notes`](https://github.com/sacha-l/forge-p2p/tree/dev/sovereign-notes/apps/sovereign-notes) | replication + gossip + RPC | Distributed note-taking with CRUD, gossip announcements, and RPC content pull. |
+| **Local P2P Inference** | [`cursor/local-p2p-inference-e2bd`](https://github.com/sacha-l/forge-p2p/tree/cursor/local-p2p-inference-e2bd/apps/local-p2p-inference) (core); use-case branches **`clinic`**, **`swarm`** | gossip + llama.cpp RPC | Split one LLM across LAN machines via llama.cpp RPC; SwarmNL/forge-ui only for discovery and the live mesh view. |
 
 **Try one:**
 

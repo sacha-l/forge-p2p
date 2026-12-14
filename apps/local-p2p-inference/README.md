@@ -1,13 +1,61 @@
 # local-p2p-inference
 
-Proof-of-concept: **split one LLM across two machines on a trusted LAN** using [llama.cpp](https://github.com/ggml-org/llama.cpp)’s RPC backend, with [SwarmNL](https://github.com/algorealmInc/SwarmNL) only for **discovery and coordination**.
+Run one language model across a few laptops you own, on your own local network, so the prompt never has to leave the room.
 
-SwarmNL does **not** run inference. Helpers announce `ggml-rpc-server` `host:port` (plus optional free RAM/VRAM) over gossip. The main node collects announces, fills `--rpc`, and prints or spawns `llama-cli`. Both roles embed **forge-ui** so peers show up in the mesh view.
+Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — Sacha Lansky’s cookbook of working peer-to-peer apps on [SwarmNL](https://github.com/algorealmInc/SwarmNL).
 
-> **Security (two layers):**
->
-> 1. **Trusted LAN only.** `ggml-rpc-server` has **no auth** (llama.cpp documents RPC as an insecure PoC). Bind with `-H 0.0.0.0` only on a home/office LAN; **never** expose it to the public internet. Treat the LAN as the trust boundary — prompts must not leave the room.
-> 2. **Minimum llama.cpp version: `b12658`.** CVE-2026-137567 (disclosed 2026-11-26) is a critical unauthenticated out-of-bounds write in ggml RPC (`RPC_CMD_COPY_TENSOR`) affecting builds **b11450 … b12657**. Use **`b12658` or newer** (this repo’s `scripts/build-llama.sh` defaults to `b12699`). See [GHSA-8fqh-8p37-cc5h](https://github.com/advisories/GHSA-8fqh-8p37-cc5h) / [b12658 release notes](https://github.com/ggml-org/llama.cpp/releases/tag/b12658).
+## 1. The problem
+
+Some of the most useful things people want to do with language models involve data they can't send to someone else's server. Patient records in a clinic, contracts in a law firm, and internal documents in an air-gapped office are all examples. Cloud APIs are convenient, but they mean the data leaves the building.
+
+Running a model locally solves the data problem, but one laptop only has so much memory. A model that's too big for one machine either won't run or runs too slowly to be useful. Meanwhile, most offices have several idle machines sitting on the same network.
+
+## 2. The approach
+
+**local-p2p-inference** splits one model across two or more machines on the same LAN, by layers. The first laptop runs the early layers, the second runs the later ones, and the answer comes back to the laptop where the prompt was typed.
+
+**Inference: llama.cpp RPC.** Each helper laptop runs llama.cpp’s RPC server (`ggml-rpc-server`). The main laptop runs `llama-server` (or `llama-cli`) with `--rpc <helper-host>:<port>`. llama.cpp then spreads the model weights and the KV cache across the local device and the remote RPC devices, in proportion to each device's available memory, or according to a ratio you set with `--tensor-split`. The default split mode is layer split, which is pipeline parallelism: each device holds a contiguous block of layers. Build with `-DGGML_RPC=ON`.
+
+**Peer discovery and live display: this ForgeP2P app.** ForgeP2P ships a shared web UI (`forge-ui`) that shows the mesh live. Its Mesh Chat app already demonstrates two machines on the same Wi‑Fi finding each other over mDNS and connecting. local-p2p-inference builds on that pattern: each helper announces the address and port of its llama.cpp RPC server over gossip, the main laptop discovers it on the LAN, and the live mesh view shows which machines are taking part.
+
+**Networking layer: [SwarmNL](https://github.com/algorealmInc/SwarmNL).** SwarmNL is a Rust library for peer-to-peer networking, built on libp2p. Here it carries discovery and mesh communication. It does **not** run the model. Model computation travels over llama.cpp’s own RPC connection.
+
+One detail from Mesh Chat: with swarm-nl v0.2.1, libp2p mDNS isn’t wired into SwarmNL, so `forge-ui` does the mDNS advertising and browsing at the HTTP layer. The peer connection itself still runs over libp2p TCP.
+
+## 3. Why now
+
+- **Small open models are capable enough to matter.** For example, Qwen3.5's 0.8B to 9B models were released under Apache 2.0 in March 2026, and Artificial Analysis rated the 9B the most capable model under 10B parameters on its Intelligence Index ([Artificial Analysis](https://artificialanalysis.ai/articles/qwen3-5-small-models)). A model in this range can run on ordinary laptops, and pooling two of them leaves room for bigger ones.
+- **No prompt leaving the room.** All the machines are yours, on your network. Nothing needs an account, an API key or an internet connection.
+- **Pipeline parallelism suits mixed hardware and ordinary networks.** Splitting by layers keeps the amount of data sent between machines small, which is why llama.cpp describes layer split as able to tolerate slow links between devices ([llama.cpp multi-GPU docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/multi-gpu.md)). Tensor parallelism, by contrast, needs many small exchanges per layer and depends on a very low-latency link ([Apple MLX, Oct 2026](https://machinelearning.apple.com/research/mlx-distributed-inference)).
+- **The ecosystem is moving this way.** Apple has shipped RDMA over Thunderbolt for distributed MLX inference, and exo and llama.cpp's RPC backend both support it. That mainly helps fast clusters, but it shows distributed local inference is being taken seriously.
+
+## 4. Real-world scenario
+
+A small clinic wants help summarising and drafting from patient notes, but can't send those notes to a cloud service. It has three office desktops on its internal network, and none of them can hold the model it wants on its own.
+
+With local-p2p-inference, one desktop acts as the main node and runs `llama-server` / `llama-cli`. The other two run `ggml-rpc-server`. ForgeP2P finds the helpers on the LAN and shows them in the live mesh view. A staff member types a prompt on the main desktop, the model runs across all three machines, and the answer comes back there. The prompt, the patient data and the model all stay on the clinic's own machines.
+
+The same setup works for an air-gapped office with no internet connection at all. See the **`clinic`** branch docs under [`docs/clinic/`](docs/clinic/) (when that branch is checked out).
+
+## 5. Out of scope
+
+**Training and fine-tuning aggregation** (for example, several machines each fine-tuning on their own data and combining the weight updates, as in federated averaging) is a separate, bigger idea. It needs a different stack from llama.cpp RPC and isn't part of this project. It may be explored later.
+
+## Branches per use case
+
+| Branch | Role |
+|--------|------|
+| **`main`** (after core merges) / this PR’s core branch | Shared core: llama.cpp RPC layer split, SwarmNL/forge-p2p discovery, forge-ui mesh view. Milestones **M1** and **M2** land here. |
+| **`clinic`** | Air-gapped setup docs (offline llama.cpp, models, `cargo vendor`) and the trusted-network privacy narrative for clinics / offices that can’t send data to the cloud. |
+| **`swarm`** | Latency injection and packet-drop tests that simulate drone-mesh conditions — how discovery and layer-split inference behave on lossy, high-latency links. |
+
+Do **not** treat discovery as a separate product repo. Everything lives in `sacha-l/forge-p2p` under `apps/local-p2p-inference`.
+
+## Milestones
+
+- **M1:** One prompt, typed on laptop A, is answered by a model running across laptops A and B through llama.cpp RPC, with B's RPC address found through forge-p2p discovery and both laptops shown in the live mesh view.
+- **M2:** A model too big to fit on one laptop runs across both, and the UI shows how the layers are split between them.
+- **Later:** Encrypted transport between the laptops, so the activations on the LAN can't be read by other devices on the network.
 
 ## Ports (app index 3)
 
@@ -21,7 +69,7 @@ SwarmNL does **not** run inference. Helpers announce `ggml-rpc-server` `host:por
 From `apps/local-p2p-inference`:
 
 ```bash
-# 1) Build llama.cpp with RPC (CPU is fine)
+# 1) Build llama.cpp with RPC (CPU is fine) — requires >= b12658
 ./scripts/build-llama.sh
 
 # 2) Fetch a small GGUF (~400MB TinyLlama Q4) into ../../../.cache/models/
@@ -46,18 +94,18 @@ Override paths with env vars: `LLAMA_BIN_DIR`, `MODEL`, `PROMPT`, `N_PREDICT`.
 ### Shared setup
 
 1. Install Rust stable.
-2. On **both** machines, clone this repo branch and build the app:
+2. On **both** machines, clone this repo (core / `clinic` / `swarm` branch as needed) and build the app:
 
    ```bash
    cd apps/local-p2p-inference
    cargo build --release
    ```
 
-3. On **both**, build llama.cpp with RPC:
+3. On **both**, build llama.cpp with RPC (**≥ b12658**):
 
    ```bash
    ./scripts/build-llama.sh
-   # binaries: ../../.cache/llama.cpp/build/bin/{ggml-rpc-server,llama-cli}
+   # binaries: ../../../.cache/llama.cpp/build/bin/{ggml-rpc-server,llama-cli}
    ```
 
 4. On the **main** laptop only, download a GGUF (`./scripts/fetch-model.sh` or your own).
@@ -69,8 +117,8 @@ Override paths with env vars: `LLAMA_BIN_DIR`, `MODEL`, `PROMPT`, `N_PREDICT`.
 Find your LAN IP (e.g. `192.168.1.20`). Then:
 
 ```bash
-# Terminal A: optional — ggml-rpc-server alone (llama.cpp >= b12658)
-# ../../../.cache/llama.cpp/build/bin/ggml-rpc-server -H 0.0.0.0 -p 50152
+# Optional — ggml-rpc-server alone (llama.cpp >= b12658)
+# ../../../.cache/llama.cpp/build/bin/ggml-rpc-server -H 192.168.1.20 -p 50152
 
 cargo run --release -- helper \
   --rpc-host 192.168.1.20 \
@@ -79,16 +127,16 @@ cargo run --release -- helper \
   --llama-bin-dir ../../../.cache/llama.cpp/build/bin
 ```
 
-Note the printed `PeerId` and listen multiaddr. Prefer announcing the **LAN IP**, not `127.0.0.1`, so laptop A can reach RPC.
+Note the printed `PeerId` and listen multiaddr. Prefer announcing the **LAN IP**, not `127.0.0.1`, so laptop A can reach RPC. The RPC server listens on **localhost by default**; for a second machine to reach it you must pass a LAN bind host (`-H` / `--rpc-host`).
 
 ### Laptop A — main
 
 ```bash
 cargo run --release -- main \
-  --model ../../.cache/models/tiny.gguf \
+  --model ../../../.cache/models/tiny.gguf \
   --prompt "Say hello in one short sentence." \
   --spawn \
-  --llama-bin-dir ../../.cache/llama.cpp/build/bin \
+  --llama-bin-dir ../../../.cache/llama.cpp/build/bin \
   --dial-peer-id '<HELPER_PEER_ID>' \
   --dial-addr '/ip4/192.168.1.20/tcp/53000'
 ```
@@ -117,8 +165,6 @@ local-p2p-inference helper --rpc-port 50152 [--rpc-host LAN_IP] [--spawn-rpc-ser
 local-p2p-inference main --model path.gguf [--spawn] [--prompt …] [--dial-peer-id …]
 ```
 
-Requires **llama.cpp ≥ b12658** (CVE-2026-137567). `scripts/build-llama.sh` pins `b12699` by default.
-
 Without `--spawn`, main only prints the command (no model required for a coordination smoke test).
 
 ## Tests
@@ -128,7 +174,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-The integration test boots two SwarmNL nodes in-process and asserts the main side learns `127.0.0.1:50052` from gossip (no llama.cpp required).
+The core integration test boots two SwarmNL nodes in-process and asserts the main side learns the helper RPC address from gossip (no llama.cpp required). The **`swarm`** branch adds lossy/delayed TCP proxy tests for drone-mesh-like conditions.
 
 ## What is / isn’t in git
 
@@ -136,9 +182,21 @@ The integration test boots two SwarmNL nodes in-process and asserts the main sid
 |--------------------------------|-------------------------------------|
 | Rust app, scripts, README      | `.cache/llama.cpp` build trees      |
 | forge-ui panel under `static/` | GGUF models under `.cache/models/`  |
+| Clinic/swarm docs on those branches | `vendor/` from `cargo vendor`     |
 
-## Limitations / next milestone ideas
+## Honest limits
 
-- Mesh formation can be one-way until a re-join; the app re-announces and re-joins periodically.
-- No auth on `rpc-server` — trusted LAN only.
-- Next milestone: multi-helper selection by free RAM/VRAM, optional `llama-server` HTTP UI, and automatic LAN-IP detection for `--rpc-host`.
+- **No speed-up.** Splitting a model this way is mainly about fitting a bigger model than one machine can hold. It doesn't make generation faster. Apple reports that pipeline parallelism "leaves decode speed essentially unchanged" compared with one machine ([Apple MLX](https://machinelearning.apple.com/research/mlx-distributed-inference)).
+- **llama.cpp RPC is a proof of concept and insecure.** Its own README says it is "fragile and insecure" and says never to run the RPC server on an open network ([RPC README](https://github.com/ggml-org/llama.cpp/blob/master/tools/rpc/README.md)). A critical bug in the RPC server (CVE-2026-137567, CVSS 9.3) allowed unauthenticated remote writes and was fixed in build b12658 ([VulnCheck advisory](https://www.vulncheck.com/advisories/llama-cpp-b11450-before-b12658-out-of-bounds-write-via-rpc-copy-tensor)). Use llama.cpp **b12658 or later**, and only on a trusted LAN.
+- **The RPC server listens on localhost by default.** In the current source, `ggml-rpc-server` binds to `127.0.0.1` on port 50052 unless you pass `--host` / `-H`. For a second laptop to reach it, start it on the helper's LAN address, and make sure the firewall allows that port. This app defaults the coordination CLI to port **50152** (some environments already claim 50052).
+- **Activations cross the LAN unencrypted, and they can leak the prompt.** The intermediate values sent between the two laptops are not the plain prompt, but research shows they carry enough information for an attacker who sees them to reconstruct the input ([Prompt Inference Attack, CCS 2025](https://arxiv.org/abs/2503.09291); [Prompt Inversion Attack](https://arxiv.org/abs/2503.09022)). **"No prompt leaves the room" holds only if the room's network is trusted.** Encrypting the transport is a later milestone.
+- **Discovery is a convenience, not a security control.** Anyone on the same network can see mDNS announcements.
+- SwarmNL gossip mesh formation can be one-way until a re-join; this app re-announces and re-joins periodically.
+
+## Sources
+
+The three most credible, recent sources for this project:
+
+- [Prima.cpp: Fast 30-70B LLM Inference on Heterogeneous and Low-Resource Home Clusters](https://arxiv.org/abs/2504.08791) (Li et al., 2025; revised Jul 2026). Distributed inference across mixed consumer devices, including Wi‑Fi links, with a scheduler that decides how many layers each device runs.
+- [Prompt Inference Attack on Distributed Large Language Model Inference Frameworks](https://arxiv.org/abs/2503.09291) (Luo, Yu and Xiao, CCS 2025). Shows that the intermediate outputs sent between machines in split inference can be used to reconstruct the prompt.
+- [llama.cpp RPC README](https://github.com/ggml-org/llama.cpp/blob/master/tools/rpc/README.md). The official description of how the RPC backend distributes weights, its caching and RDMA options, and its security warning.
