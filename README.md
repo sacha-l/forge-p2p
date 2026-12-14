@@ -2,6 +2,12 @@
 
 Working peer-to-peer apps built on [SwarmNL](https://github.com/algorealmInc/SwarmNL), plus an agentic workflow for adding new ones.
 
+## Branching rule
+
+**`main` holds only templates and scaffolding** for creating P2P apps (`.forge/`, `shared/forge-ui`, workflow docs, registry). It does **not** carry complete application trees under `apps/`.
+
+**Each application lives on its own branch**, conventionally `dev/<app-name>`. Check out that branch to build, run, or extend the app.
+
 ## What This Is
 
 **A growing cookbook of SwarmNL apps.** Read them, run them, copy the patterns. Every app ships with an embedded web UI and a live mesh visualizer via [`forge-ui`](shared/forge-ui/), so you can actually see gossip propagate, peers dial each other, and DHT lookups resolve — not just watch stdout scroll by.
@@ -12,13 +18,16 @@ You can use ForgeP2P either way: as a reference implementation of SwarmNL patter
 
 ## Existing Apps
 
-Each app lives on its own branch with a full README, build instructions, and tests.
+Each app lives on its own branch with a full README, build instructions, and tests. `apps/` is empty on `main`.
 
 | App | Branch | Pattern | What it shows |
 |-----|--------|---------|---------------|
 | **Echo Gossip** | [`dev/echo-gossip`](https://github.com/sacha-l/forge-p2p/tree/dev/echo-gossip/apps/echo-gossip) | gossip | Topic join, broadcast, incoming message handling. The simplest SwarmNL app. |
 | **Mesh Chat** | [`dev/mesh-chat`](https://github.com/sacha-l/forge-p2p/tree/dev/mesh-chat/apps/mesh-chat) | gossip | Two peers auto-discover via mDNS, chat over a shared topic, with a dual-view web UI. |
 | **Sovereign Notes** | [`dev/sovereign-notes`](https://github.com/sacha-l/forge-p2p/tree/dev/sovereign-notes/apps/sovereign-notes) | replication + gossip + RPC | Distributed note-taking with CRUD, gossip announcements, and RPC content pull. |
+| **Paired Exchange** | [`dev/paired-exchange`](https://github.com/sacha-l/forge-p2p/tree/dev/paired-exchange) | rpc | Pairing / exchange patterns (see that branch’s README). |
+| **Unleash** | [`dev/unleash`](https://github.com/sacha-l/forge-p2p/tree/dev/unleash) | (see branch) | See that branch’s README. |
+| **Local P2P Inference** | [`dev/local-p2p-inference`](https://github.com/sacha-l/forge-p2p/tree/dev/local-p2p-inference/apps/local-p2p-inference) | gossip + llama.cpp RPC | Split one LLM across LAN machines via llama.cpp RPC; SwarmNL/forge-ui for discovery and the live mesh. Use-case overlays: `clinic`, `swarm` (deferred). |
 
 **Try one:**
 
