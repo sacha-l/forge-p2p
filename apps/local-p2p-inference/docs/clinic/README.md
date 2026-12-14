@@ -2,11 +2,11 @@
 
 This folder documents how to run **local-p2p-inference** in a small clinic (or similar office) that **must not send patient notes to a cloud API**, and that may have **no internet at all** on the consulting-room network.
 
-These docs live on the **`clinic`** branch of [forge-p2p](https://github.com/sacha-l/forge-p2p). The shared core (llama.cpp RPC split + SwarmNL/forge-ui discovery) is on **`main`**; see the [app README](../../README.md).
+These docs live on the **`clinic`** branch of [forge-p2p](https://github.com/sacha-l/forge-p2p). The app core (llama.cpp RPC split + SwarmNL/forge-ui discovery) lives on **`dev/local-p2p-inference`**; `main` is templates/scaffolding only. See the [app README](../../README.md).
 
 ## Run the demo (same machine, two processes)
 
-From this branch, the verified localhost path matches `main`:
+From this branch (or from `dev/local-p2p-inference`), the verified localhost path is:
 
 ```bash
 git checkout clinic
