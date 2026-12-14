@@ -31,13 +31,3 @@ pattern = "replication+gossip+rpc"
 steps_total = 8
 steps_done = 8
 created = "2026-04-12"
-
-[[apps]]
-name = "local-p2p-inference"
-description = "Coordinate llama.cpp RPC multi-machine inference over a trusted LAN via SwarmNL gossip + forge-ui"
-status = "complete"
-branch = "cursor/local-p2p-inference-e2bd"
-pattern = "gossip"
-steps_total = 4
-steps_done = 4
-created = "2026-12-14"
