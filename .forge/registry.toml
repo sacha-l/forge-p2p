@@ -34,9 +34,9 @@ created = "2026-04-12"
 
 [[apps]]
 name = "local-p2p-inference"
-description = "Coordinate llama.cpp RPC multi-machine inference over a trusted LAN via SwarmNL gossip + forge-ui"
+description = "Coordinate llama.cpp RPC multi-machine inference over a trusted LAN via SwarmNL gossip + forge-ui (consolidated onto home-bureau-llm)"
 status = "complete"
-branch = "dev/local-p2p-inference"
+branch = "dev/home-bureau-llm"
 pattern = "gossip"
 steps_total = 4
 steps_done = 4

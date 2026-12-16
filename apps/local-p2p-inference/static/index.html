@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>local-p2p-inference</title>
+    <link rel="stylesheet" href="/app/app.css" />
+  </head>
+  <body>
+    <div id="root">
+      <header>
+        <h2 id="title">local P2P inference</h2>
+        <p class="lede">
+          SwarmNL discovers helpers; llama.cpp RPC does the split inference. Prompts stay on the LAN.
+        </p>
+      </header>
+      <section>
+        <h3>Role</h3>
+        <p id="role">loading…</p>
+      </section>
+      <section>
+        <h3>Status</h3>
+        <ul id="log" aria-live="polite"></ul>
+      </section>
+    </div>
+    <script src="/app/app.js"></script>
+  </body>
+</html>
