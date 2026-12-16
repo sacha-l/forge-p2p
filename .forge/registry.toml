@@ -41,3 +41,13 @@ pattern = "gossip"
 steps_total = 4
 steps_done = 4
 created = "2026-12-14"
+
+[[apps]]
+name = "home-bureau-llm"
+description = "Household LLM: llama.cpp RPC layer sharding across home machines; Iteration 1 = simulated cluster on one Mac"
+status = "in_progress"
+branch = "dev/home-bureau-llm"
+pattern = "rpc-sharding"
+steps_total = 6
+steps_done = 0
+created = "2026-12-16"

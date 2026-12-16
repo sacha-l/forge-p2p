@@ -1,0 +1,11 @@
+# models.lock — pinned GGUF files for home-bureau-llm
+#
+# Format (one block per model):
+#   id = "..."
+#   repo = "org/name"
+#   file = "....gguf"
+#   revision = "..."
+#   sha256 = "..."
+#   purpose = "iteration1-tiny | m1-poc | ..."
+#
+# No models pinned yet. Step 1.1 will add the tiny ~0.5–1B Q4 test model.
