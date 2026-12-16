@@ -1,6 +1,6 @@
 # Local P2P inference (home-bureau-llm) — Roadmap (living document)
 
-Last updated: 2026-12-16 by agent (project seed)
+Last updated: 2026-12-16 by agent (imported research artifact)
 
 ## Status
 
@@ -18,7 +18,7 @@ Last updated: 2026-12-16 by agent (project seed)
 
 ## Current step
 
-**Project seed (2026-12-16):** create `dev/home-bureau-llm`, README, this roadmap, ISSUES.md, research stub. **Next:** Step 1.0 (repo survey + llama.cpp setup) after Sacha confirms XPS facts and/or drops the full research artifact text.
+**Research imported (2026-12-16):** full Claude artifact in `docs/research-artifact.md`. Scaffold otherwise unchanged. **Next:** Step 1.0 (repo survey + llama.cpp setup) when Sacha green-lights build work; XPS RAM/GPU still open.
 
 ## Before each step: assessment
 
@@ -39,6 +39,7 @@ Last updated: 2026-12-16 by agent (project seed)
 | 2026-12-16 | New app folder `apps/home-bureau-llm` on branch `dev/home-bureau-llm` (not continue only on `dev/local-p2p-inference`) | Sacha asked for a distinct household/simulation project branch; `main` stays templates-only | Extending local-p2p-inference in place — rejected for this outline |
 | 2026-12-16 | Iteration 1 = localhost simulation before real XPS | XPS specs unknown; RPC must stay loopback until M2 | Jump to M1 — blocked on hardware facts |
 | 2026-12-16 | Research artifact URL noted; full text not yet in-repo | Claude artifact behind Cloudflare from this environment | Inventing research content — forbidden |
+| 2026-12-16 | Import full research brief into `docs/research-artifact.md` | Sacha shared artifact URL; headed browser cleared Cloudflare; content is source of truth for “the why” | Leaving stub only — rejected |
 
 ## Known facts and pinned versions
 
@@ -52,7 +53,7 @@ Last updated: 2026-12-16 by agent (project seed)
 - XPS: how much RAM, and does it have a GPU?
 - Does forge-p2p / SwarmNL already give authenticated encrypted channels RPC can tunnel through? (Check before M2; sibling `dev/local-p2p-inference` is discovery-oriented.)
 - Can the two laptops be wired with Ethernet for M1?
-- Full research write-up: paste or attach when available ([artifact link](https://claude.ai/artifact/BqbWLxp4NQyfgW8QyJhtMm))
+- ~~Full research write-up~~ → done: [`docs/research-artifact.md`](./docs/research-artifact.md)
 
 ## Ideas parked for later
 

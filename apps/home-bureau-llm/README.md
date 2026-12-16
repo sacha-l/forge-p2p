@@ -65,7 +65,7 @@ Goal: on the MacBook alone, run a model split between the real Mac (head, Metal)
 
 **Out of scope for Iteration 1:** real second machine, tunnels/encryption, discovery, UI, auto-updates. Park ideas in the roadmap.
 
-Living plan: **[ROADMAP.md](./ROADMAP.md)**. Surprises: **[ISSUES.md](./ISSUES.md)**. Research notes: **[docs/research.md](./docs/research.md)**.
+Living plan: **[ROADMAP.md](./ROADMAP.md)**. Surprises: **[ISSUES.md](./ISSUES.md)**. Research: **[docs/research-artifact.md](./docs/research-artifact.md)** (piece 1 — the why) · index **[docs/research.md](./docs/research.md)**.
 
 ---
 
