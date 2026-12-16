@@ -1,6 +1,6 @@
 # Local P2P inference (home-bureau-llm) — Roadmap (living document)
 
-Last updated: 2026-12-16 by agent (imported research artifact)
+Last updated: 2026-12-16 by agent (consolidated PoC branches)
 
 ## Status
 
@@ -18,7 +18,7 @@ Last updated: 2026-12-16 by agent (imported research artifact)
 
 ## Current step
 
-**Research imported (2026-12-16):** full Claude artifact in `docs/research-artifact.md`. Scaffold otherwise unchanged. **Next:** Step 1.0 (repo survey + llama.cpp setup) when Sacha green-lights build work; XPS RAM/GPU still open.
+**Consolidated (2026-12-16):** `apps/local-p2p-inference` (core + clinic docs + swarm lossy/failover) folded onto this branch alongside `apps/home-bureau-llm`. Extra PoC PRs closed; only PR #5 remains. **Next:** Step 1.0 when green-lit; XPS facts still open.
 
 ## Before each step: assessment
 
@@ -40,6 +40,7 @@ Last updated: 2026-12-16 by agent (imported research artifact)
 | 2026-12-16 | Iteration 1 = localhost simulation before real XPS | XPS specs unknown; RPC must stay loopback until M2 | Jump to M1 — blocked on hardware facts |
 | 2026-12-16 | Research artifact URL noted; full text not yet in-repo | Claude artifact behind Cloudflare from this environment | Inventing research content — forbidden |
 | 2026-12-16 | Import full research brief into `docs/research-artifact.md` | Sacha shared artifact URL; headed browser cleared Cloudflare; content is source of truth for “the why” | Leaving stub only — rejected |
+| 2026-12-16 | Fold local-p2p-inference + clinic + swarm into `dev/home-bureau-llm`; close extra PoC PRs | Sacha: one branch only, no extra PRs into main | Leaving work split across #3/#4 — rejected |
 
 ## Known facts and pinned versions
 

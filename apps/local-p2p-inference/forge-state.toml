@@ -1,6 +1,6 @@
 [app]
 name = "local-p2p-inference"
-branch = "dev/local-p2p-inference"
+branch = "dev/home-bureau-llm"
 created = "2026-12-14T07:54:00Z"
 
 [progress]

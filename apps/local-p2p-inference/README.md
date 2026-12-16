@@ -35,7 +35,7 @@ A small clinic wants help summarising and drafting from patient notes, but can't
 
 With local-p2p-inference, one desktop acts as the main node and runs `llama-server` / `llama-cli`. The other two run `ggml-rpc-server`. ForgeP2P finds the helpers on the LAN and shows them in the live mesh view. A staff member types a prompt on the main desktop, the model runs across all three machines, and the answer comes back there. The prompt, the patient data and the model all stay on the clinic's own machines.
 
-The same setup works for an air-gapped office with no internet connection at all. See the **`clinic`** branch docs under [`docs/clinic/`](docs/clinic/) (when that branch is checked out).
+The same setup works for an air-gapped office with no internet connection at all. See [`docs/clinic/`](docs/clinic/) on this branch.
 
 ## 5. Out of scope
 
@@ -45,9 +45,8 @@ The same setup works for an air-gapped office with no internet connection at all
 
 | Branch | Role |
 |--------|------|
-| **`dev/local-p2p-inference`** | Core of this app: llama.cpp RPC layer split, SwarmNL/forge-p2p discovery, forge-ui mesh view. Milestones **M1** and **M2** land here. (`main` stays templates/scaffolding only.) |
-| **`clinic`** | Air-gapped setup docs on top of this core (offline llama.cpp, models, `cargo vendor`) and the trusted-network privacy narrative for clinics / offices that can’t send data to the cloud. |
-| **`swarm`** | **Deferred / future work** — latency, packet-drop, and node-drop resilience tests for drone-mesh conditions (paused Dec 14; not required for M1). |
+| **`dev/home-bureau-llm`** | **Canonical branch** for this PoC and the household LLM project. Core app (`apps/local-p2p-inference`), clinic docs, swarm lossy/failover tests, and `apps/home-bureau-llm` all live here. (`main` stays templates/scaffolding only.) |
+| ~~`dev/local-p2p-inference` / `clinic` / `swarm`~~ | Historical branches; work folded into `dev/home-bureau-llm`. Do not open new PRs from them. |
 
 ## Architecture
 
@@ -151,7 +150,7 @@ Override paths with env vars: `LLAMA_BIN_DIR`, `MODEL`, `PROMPT`, `N_PREDICT`.
 ### Shared setup
 
 1. Install Rust stable.
-2. On **both** machines, clone this repo (core / `clinic` / `swarm` branch as needed) and build the app:
+2. On **both** machines, clone this repo (`dev/home-bureau-llm`) and build the app:
 
    ```bash
    cd apps/local-p2p-inference
@@ -231,7 +230,7 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-The core integration test boots two SwarmNL nodes in-process and asserts the main side learns the helper RPC address from gossip (no llama.cpp required). The **`swarm`** branch adds lossy/delayed TCP proxy tests for drone-mesh-like conditions.
+The core integration test boots two SwarmNL nodes in-process and asserts the main side learns the helper RPC address from gossip (no llama.cpp required). Lossy/delayed TCP proxy tests for drone-mesh-like conditions live under `tests/swarm_mesh.rs` (formerly the `swarm` branch).
 
 ## What is / isn’t in git
 
@@ -239,7 +238,7 @@ The core integration test boots two SwarmNL nodes in-process and asserts the mai
 |--------------------------------|-------------------------------------|
 | Rust app, scripts, README      | `.cache/llama.cpp` build trees      |
 | forge-ui panel under `static/` | GGUF models under `.cache/models/`  |
-| Clinic/swarm docs on those branches | `vendor/` from `cargo vendor`     |
+| Clinic/swarm docs under `docs/`     | `vendor/` from `cargo vendor`     |
 
 ## Honest limits
 

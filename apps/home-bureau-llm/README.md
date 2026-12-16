@@ -83,7 +83,7 @@ Living plan: **[ROADMAP.md](./ROADMAP.md)**. Surprises: **[ISSUES.md](./ISSUES.m
 
 ## How this relates to `local-p2p-inference`
 
-ForgeP2P already has [`dev/local-p2p-inference`](https://github.com/sacha-l/forge-p2p/tree/dev/local-p2p-inference) — SwarmNL gossip + forge-ui discovery coordinating llama.cpp RPC. **home-bureau-llm** is a **new** app branch focused on the **household simulation → real second box** path (Metal head, chaos scenarios, benchmarks). It may later reuse discovery/UI ideas from that sibling; Iteration 1 does not depend on merging them.
+On **`dev/home-bureau-llm`**, the SwarmNL + forge-ui + llama.cpp RPC PoC lives in [`apps/local-p2p-inference/`](../local-p2p-inference/) (clinic docs + swarm lossy/failover included). **home-bureau-llm** is the household simulation → real second box path (Metal head, chaos scenarios, benchmarks). Same branch; keep sharding and privacy modules separate per the roadmap.
 
 ---
 
