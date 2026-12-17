@@ -1,0 +1,11 @@
+# models.lock — pinned GGUF files for Circle
+#
+# Format (one block per model):
+#   id = "..."
+#   repo = "org/name"
+#   file = "....gguf"
+#   revision = "..."
+#   sha256 = "..."
+#   purpose = "iteration1-tiny | m2-house-split | act3-draft | act3-target | ..."
+#
+# No models pinned yet. Step 1.1 adds tiny ~0.5–1B Q4 test models.
