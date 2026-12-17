@@ -1,0 +1,37 @@
+# ForgeP2P Agent State — Circle
+
+[app]
+name = "circle-llm"
+branch = "dev/circle-llm"
+created = "2026-12-17"
+
+[progress]
+total_steps = 7
+current_step = 0
+status = "not-started"
+last_completed_step = 0
+last_updated = "2026-12-17"
+
+[current_step]
+title = "Seed complete; next is Step 1.0 forge-p2p survey"
+attempt = 1
+files_modified = [
+  "README.md",
+  "ROADMAP.md",
+  "ISSUES.md",
+  "docs/research.md",
+  "docs/research-artifact.md",
+  "models.lock",
+  "plan.toml",
+  "forge-state.toml",
+]
+
+[blocker]
+step = 0
+description = ""
+is_library_issue = false
+
+[validation]
+last_cargo_check = "not-run"
+last_cargo_clippy = "not-run"
+last_cargo_test = "not-run"

@@ -1,0 +1,83 @@
+# Circle — Iteration 1 plan (simulation of Acts 1+2 on one Mac)
+
+[app]
+name = "circle-llm"
+description = "Private AI mesh on forge-p2p: no boss, discovery, encrypted streams, local layer split + whole-model routing to a trusted circle"
+primary_pattern = "gossip+rpc"
+node_count = 3
+node_roles = "mac (head) + xps-2017 (RPC worker) + cousin (whole-model remote)"
+complexity = "complex"
+
+[dependencies]
+# llama.cpp (external binary, pinned commit) — not a Cargo crate yet
+# toxiproxy or tc netem for network profiles
+
+[[steps]]
+number = 1
+title = "Step 1.0 — Survey forge-p2p and repo"
+description = "Capability table in ROADMAP.md (discovery, identity, encrypted streams, NAT, invite/revoke, capability ads). Decide app layout (already apps/circle-llm). One-paragraph plan for llama.cpp traffic on forge-p2p streams."
+files = ["ROADMAP.md", "docs/forge-p2p-capabilities.md"]
+apis = ["CoreBuilder", "BootstrapConfig", "NetworkEvent", "AppData"]
+test_criteria = "Capability table filled with Supported?/Notes; paragraph on RPC tunnelling written; gaps logged."
+test_command = "test -f ROADMAP.md && grep -q 'Encrypted streams' ROADMAP.md"
+validation = []
+
+[[steps]]
+number = 2
+title = "Step 1.1 — Baseline (single node)"
+description = "Build llama.cpp Metal+RPC at b12658+; pin commit; tiny GGUF in models.lock; bench scripts → results/baseline.json."
+files = ["scripts/setup", "bench/", "models.lock", "results/baseline.json"]
+apis = []
+test_criteria = "llama-server and rpc-server run; baseline.json has TTFT, tok/s, peak memory."
+test_command = "test -f results/baseline.json"
+validation = []
+
+[[steps]]
+number = 3
+title = "Step 1.2 — Simulated peers on one Mac"
+description = "Three forge-p2p processes: mac, xps-2017, cousin. Advertise capabilities; live peer list; kill/rejoin."
+files = ["src/", "static/"]
+apis = ["CoreBuilder", "NetworkEvent", "AppData"]
+test_criteria = "Peers discover without hard-coded addresses; leave and rejoin update the list."
+test_command = "cargo test -p circle-llm --test peers_discovery"
+validation = ["cargo check", "cargo test"]
+
+[[steps]]
+number = 4
+title = "Step 1.3 — Act 1: layer split through forge-p2p"
+description = "RPC on 127.0.0.1; forge-p2p carries traffic to llama-server --rpc. Memory-cap or container for XPS profile. Port scan clean."
+files = ["src/", "scripts/"]
+apis = []
+test_criteria = "Split run works over forge-p2p; bench vs baseline; non-loopback scan finds no RPC."
+test_command = "scripts/run-act1-split"
+validation = []
+
+[[steps]]
+number = 5
+title = "Step 1.4 — Act 2: whole-model routing to cousin"
+description = "Cousin serves whole model via forge-p2p only. Router by capability; invite/revoke or log gap; log which peer saw the prompt."
+files = ["src/", "scripts/"]
+apis = []
+test_criteria = "mac request answered by cousin; revoke stops access; peer attribution visible."
+test_command = "scripts/run-act2-route"
+validation = []
+
+[[steps]]
+number = 6
+title = "Step 1.5 — Network profiles and household chaos"
+description = "Toxiproxy/netem profiles including cross-town/continent; chaos scripts; one WAN layer-split to show why we forbid it."
+files = ["scripts/", "bench/", "results/"]
+apis = []
+test_criteria = "Every scenario PASS/FAIL cleanly; results table per profile."
+test_command = "scripts/run-scenarios --profiles"
+validation = []
+
+[[steps]]
+number = 7
+title = "Step 1.6 — Suite and write-up"
+description = "One-command scenarios → results/<date>/summary.md; ITERATION-1.md; update ROADMAP."
+files = ["scripts/run-scenarios", "ITERATION-1.md", "ROADMAP.md"]
+apis = []
+test_criteria = "Suite runs with one command; issues logged; recommendation written."
+test_command = "scripts/run-scenarios"
+validation = []
