@@ -28,6 +28,7 @@ Each app lives on its own branch with a full README, build instructions, and tes
 | **Paired Exchange** | [`dev/paired-exchange`](https://github.com/sacha-l/forge-p2p/tree/dev/paired-exchange) | rpc | Pairing / exchange patterns (see that branch’s README). |
 | **Unleash** | [`dev/unleash`](https://github.com/sacha-l/forge-p2p/tree/dev/unleash) | (see branch) | See that branch’s README. |
 | **Local P2P Inference** | [`dev/local-p2p-inference`](https://github.com/sacha-l/forge-p2p/tree/dev/local-p2p-inference/apps/local-p2p-inference) | gossip + llama.cpp RPC | Split one LLM across LAN machines via llama.cpp RPC; SwarmNL/forge-ui for discovery and the live mesh. Use-case overlays: `clinic`, `swarm` (deferred). |
+| **Circle** | [`dev/circle-llm`](https://github.com/sacha-l/forge-p2p/tree/dev/circle-llm/apps/circle-llm) | gossip + llama.cpp RPC | Private AI mesh on forge-p2p: discovery, encrypted llama.cpp streams, house layer-split and trusted-circle routing. |
 
 **Try one:**
 
