@@ -45,8 +45,8 @@ The same setup works for an air-gapped office with no internet connection at all
 
 | Branch | Role |
 |--------|------|
-| **`main`** | Shared core once this PR merges: llama.cpp RPC layer split, SwarmNL/forge-p2p discovery, forge-ui mesh view. Milestones **M1** and **M2** land here. |
-| **`clinic`** | Air-gapped setup docs (offline llama.cpp, models, `cargo vendor`) and the trusted-network privacy narrative for clinics / offices that can’t send data to the cloud. |
+| **`dev/local-p2p-inference`** | Core of this app: llama.cpp RPC layer split, SwarmNL/forge-p2p discovery, forge-ui mesh view. Milestones **M1** and **M2** land here. (`main` stays templates/scaffolding only.) |
+| **`clinic`** | Air-gapped setup docs on top of this core (offline llama.cpp, models, `cargo vendor`) and the trusted-network privacy narrative for clinics / offices that can’t send data to the cloud. |
 | **`swarm`** | **Deferred / future work** — latency, packet-drop, and node-drop resilience tests for drone-mesh conditions (paused Dec 14; not required for M1). |
 
 ## Architecture
