@@ -36,8 +36,10 @@ esac
 echo "Building llama.cpp @ $(git -C "$SRC" describe --tags --always) (need >= $MIN_TAG)"
 
 cmake -S "$SRC" -B "$SRC/build" -DGGML_RPC=ON -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release
-# Upstream binary is ggml-rpc-server (formerly rpc-server).
-cmake --build "$SRC/build" -j"$(nproc)" --target ggml-rpc-server llama-cli
+# Upstream binary is ggml-rpc-server (formerly rpc-server). llama-server backs
+# the interactive web UI (main --interactive); llama-cli backs one-shot runs.
+JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+cmake --build "$SRC/build" -j"$JOBS" --target ggml-rpc-server llama-cli llama-server
 
 echo "binaries:"
-ls -lh "$SRC/build/bin/ggml-rpc-server" "$SRC/build/bin/llama-cli"
+ls -lh "$SRC/build/bin/ggml-rpc-server" "$SRC/build/bin/llama-cli" "$SRC/build/bin/llama-server"

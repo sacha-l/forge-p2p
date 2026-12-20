@@ -1,4 +1,7 @@
-//! Main role: discover helpers via gossip, print/spawn llama.cpp with `--rpc`.
+//! Main role: discover helpers via gossip, then either
+//! - **interactive** (`--interactive`): keep a `llama-server` loaded across the
+//!   pool and take prompts from the forge-ui app panel, or
+//! - **one-shot** (default): print / spawn a single `llama-cli` run and exit.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,9 +14,12 @@ use swarm_nl::core::{AppData, Core, NetworkEvent};
 use swarm_nl::PeerId;
 use tokio::sync::mpsc;
 
+use crate::api::{self, ApiState};
 use crate::command::{InferenceCommand, LlamaBinary};
-use crate::node::{build_node, drain_listen_info};
+use crate::engine::{self, EngineCmd, EngineConfig};
+use crate::node::{build_node, drain_listen_info, shutdown_signal};
 use crate::protocol::{HelperAnnounce, TOPIC};
+use crate::session::{SessionState, Shared};
 
 /// CLI knobs for the main coordinator / inference process.
 pub struct MainOpts {
@@ -34,6 +40,10 @@ pub struct MainOpts {
     /// waiting only on forge-ui localhost discovery.
     pub dial_peer_id: Option<String>,
     pub dial_addr: Option<String>,
+    /// Keep running with a loaded llama-server and accept prompts from the UI.
+    pub interactive: bool,
+    /// Localhost port for the managed llama-server (interactive only).
+    pub engine_port: u16,
 }
 
 /// Run main: discover helpers, then print or spawn inference.
@@ -59,6 +69,16 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         opts.discovery_timeout.as_secs()
     );
 
+    let session =
+        SessionState::new_main(opts.model.clone(), opts.wait_for_helpers, opts.interactive);
+    let (engine_tx, engine_rx) = if opts.interactive {
+        let (tx, rx) = mpsc::channel::<EngineCmd>(8);
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
+    let api_state = ApiState::new(session.clone(), engine_tx.clone(), opts.engine_port);
+
     let (dial_tx, mut dial_rx) = mpsc::channel::<DialRequest>(64);
     let static_dir = format!("{}/static", env!("CARGO_MANIFEST_DIR"));
     let ui = ForgeUI::new()
@@ -66,10 +86,15 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         .with_app_name("local-p2p-inference :: main")
         .with_app_static_dir(&static_dir)
         .with_local_peer_id(&peer_id)
-        .with_discovery_port_range(opts.ui_port.saturating_sub(2), opts.ui_port.saturating_add(1))
+        .with_discovery_port_range(
+            opts.ui_port.saturating_sub(2),
+            opts.ui_port.saturating_add(1),
+        )
+        .with_routes(api::router(api_state.clone()))
         .with_dial_sender(dial_tx)
         .start()
         .await?;
+    let _ = api_state.ui.set(ui.clone());
 
     ui.push(MeshEvent::NodeStarted {
         peer_id: peer_id.clone(),
@@ -95,6 +120,17 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         dial_peer(&mut node, &ui, pid.clone(), addr.clone()).await;
     }
 
+    if let (Some(tx), Some(rx)) = (engine_tx, engine_rx) {
+        let cfg = EngineConfig {
+            bin_dir: opts.llama_bin_dir.clone(),
+            model: opts.model.clone(),
+            ctx_size: opts.ctx_size,
+            port: opts.engine_port,
+        };
+        tokio::spawn(engine::supervise(cfg, session.clone(), ui.clone(), rx));
+        return run_interactive(node, ui, session, tx, dial_rx, opts.wait_for_helpers).await;
+    }
+
     let mut helpers: HashMap<String, HelperAnnounce> = HashMap::new();
     let deadline = Instant::now() + opts.discovery_timeout;
     let mut last_rejoin = Instant::now();
@@ -117,18 +153,10 @@ pub async fn run(opts: MainOpts) -> Result<()> {
                     last_rejoin = Instant::now();
                 }
                 while let Some(event) = node.next_event().await {
-                    if let Some(a) = handle_net_event(event, &ui).await {
-                        println!(
-                            "Discovered helper {} → {}",
-                            a.peer_id,
-                            a.rpc_endpoint()
-                        );
-                        ui.push(MeshEvent::Custom {
-                            label: "HELPER".to_string(),
-                            detail: a.rpc_endpoint(),
-                        })
-                        .await;
-                        helpers.insert(a.peer_id.clone(), a);
+                    if let Some(a) = handle_net_event(event, &ui, &session).await {
+                        if record_helper(&session, &ui, a.clone()).await {
+                            helpers.insert(a.peer_id.clone(), a);
+                        }
                     }
                 }
             }
@@ -175,7 +203,9 @@ pub async fn run(opts: MainOpts) -> Result<()> {
 
     println!("Spawning llama-cli…");
     let mut cmd = inf.to_command();
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let output = tokio::task::spawn_blocking(move || {
         cmd.output()
             .with_context(|| "failed to spawn llama-cli; set --llama-bin-dir")
@@ -220,6 +250,76 @@ pub async fn run(opts: MainOpts) -> Result<()> {
     Ok(())
 }
 
+/// Interactive session: keep discovering, auto-load the model once enough
+/// helpers are live, and serve prompts from the app panel until Ctrl-C.
+async fn run_interactive(
+    mut node: Core,
+    ui: UiHandle,
+    session: Shared,
+    engine_tx: mpsc::Sender<EngineCmd>,
+    mut dial_rx: mpsc::Receiver<DialRequest>,
+    wait_for_helpers: usize,
+) -> Result<()> {
+    println!("Interactive mode: the model loads once {wait_for_helpers} helper(s) are live.");
+    let mut last_rejoin = Instant::now();
+    let mut auto_started = false;
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => {
+                // Returning drops the engine supervisor, whose child has
+                // kill_on_drop, so llama-server stops with us.
+                println!("main shutting down");
+                break;
+            }
+            Some(req) = dial_rx.recv() => {
+                dial_peer(&mut node, &ui, req.peer_id, req.addr).await;
+            }
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {
+                if last_rejoin.elapsed() > Duration::from_secs(4) {
+                    let _ = node
+                        .query_network(AppData::GossipsubJoinNetwork(TOPIC.to_string()))
+                        .await;
+                    last_rejoin = Instant::now();
+                }
+                while let Some(event) = node.next_event().await {
+                    if let Some(a) = handle_net_event(event, &ui, &session).await {
+                        record_helper(&session, &ui, a).await;
+                    }
+                }
+                if !auto_started
+                    && session.read().await.live_endpoints().len() >= wait_for_helpers
+                {
+                    auto_started = true;
+                    engine_tx
+                        .send(EngineCmd::Start)
+                        .await
+                        .map_err(|_| anyhow!("engine supervisor stopped"))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Store an announce in the session; log + push a UI event the first time.
+/// Returns `true` when the helper was not known before.
+async fn record_helper(session: &Shared, ui: &UiHandle, a: HelperAnnounce) -> bool {
+    let endpoint = a.rpc_endpoint();
+    let peer = a.peer_id.clone();
+    let is_new = session.write().await.record_helper(a);
+    if is_new {
+        println!("Discovered helper {peer} → {endpoint}");
+        ui.push(MeshEvent::Custom {
+            label: "HELPER".to_string(),
+            detail: endpoint,
+        })
+        .await;
+    }
+    is_new
+}
+
 async fn dial_peer(node: &mut Core, ui: &UiHandle, peer_id_str: String, addr: String) {
     let peer_id: PeerId = match peer_id_str.parse() {
         Ok(p) => p,
@@ -253,11 +353,16 @@ async fn dial_peer(node: &mut Core, ui: &UiHandle, peer_id_str: String, addr: St
     }
 }
 
-async fn handle_net_event(event: NetworkEvent, ui: &UiHandle) -> Option<HelperAnnounce> {
+async fn handle_net_event(
+    event: NetworkEvent,
+    ui: &UiHandle,
+    session: &Shared,
+) -> Option<HelperAnnounce> {
     match event {
         NetworkEvent::ConnectionEstablished {
             peer_id, endpoint, ..
         } => {
+            session.write().await.connected.insert(peer_id.to_string());
             ui.push(MeshEvent::PeerConnected {
                 peer_id: peer_id.to_string(),
                 addr: format!("{endpoint:?}"),
@@ -265,11 +370,20 @@ async fn handle_net_event(event: NetworkEvent, ui: &UiHandle) -> Option<HelperAn
             .await;
             None
         }
-        NetworkEvent::ConnectionClosed { peer_id, .. } => {
-            ui.push(MeshEvent::PeerDisconnected {
-                peer_id: peer_id.to_string(),
-            })
-            .await;
+        NetworkEvent::ConnectionClosed {
+            peer_id,
+            num_established,
+            ..
+        } => {
+            // forge-ui discovery can open a second connection to a peer we
+            // already dialed; only the last one closing means it is gone.
+            if num_established == 0 {
+                session.write().await.connected.remove(&peer_id.to_string());
+                ui.push(MeshEvent::PeerDisconnected {
+                    peer_id: peer_id.to_string(),
+                })
+                .await;
+            }
             None
         }
         NetworkEvent::GossipsubIncomingMessageHandled { source, data } => {

@@ -12,9 +12,11 @@ use swarm_nl::core::{AppData, Core, NetworkEvent};
 use swarm_nl::PeerId;
 use tokio::sync::mpsc;
 
+use crate::api::{self, ApiState};
 use crate::command::{rpc_server_binary, rpc_server_command};
-use crate::node::{build_node, drain_listen_info};
+use crate::node::{build_node, drain_listen_info, shutdown_signal};
 use crate::protocol::{HelperAnnounce, TOPIC};
+use crate::session::{SessionState, Shared};
 
 /// CLI knobs for the helper process.
 pub struct HelperOpts {
@@ -52,11 +54,8 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
 
     let mut rpc_child: Option<Child> = None;
     if opts.spawn_rpc_server {
-        let mut cmd = rpc_server_command(
-            opts.llama_bin_dir.as_deref(),
-            &opts.rpc_host,
-            opts.rpc_port,
-        );
+        let mut cmd =
+            rpc_server_command(opts.llama_bin_dir.as_deref(), &opts.rpc_host, opts.rpc_port);
         cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
         let rpc_bin = rpc_server_binary(opts.llama_bin_dir.as_deref());
         println!(
@@ -76,6 +75,13 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
         rpc_child = Some(child);
     }
 
+    let session = SessionState::new_helper(
+        format!("{}:{}", opts.rpc_host, opts.rpc_port),
+        rpc_child.is_some(),
+        opts.announce_every,
+    );
+    let api_state = ApiState::new(session.clone(), None, 0);
+
     let (dial_tx, mut dial_rx) = mpsc::channel::<DialRequest>(64);
     let static_dir = format!("{}/static", env!("CARGO_MANIFEST_DIR"));
     let ui = ForgeUI::new()
@@ -83,10 +89,15 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
         .with_app_name("local-p2p-inference :: helper")
         .with_app_static_dir(&static_dir)
         .with_local_peer_id(&peer_id)
-        .with_discovery_port_range(opts.ui_port.saturating_sub(1), opts.ui_port.saturating_add(2))
+        .with_discovery_port_range(
+            opts.ui_port.saturating_sub(1),
+            opts.ui_port.saturating_add(2),
+        )
+        .with_routes(api::router(api_state.clone()))
         .with_dial_sender(dial_tx)
         .start()
         .await?;
+    let _ = api_state.ui.set(ui.clone());
 
     ui.push(MeshEvent::NodeStarted {
         peer_id: peer_id.clone(),
@@ -108,10 +119,12 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
     // Fire immediately so the first announce is not delayed by a full period.
     announce_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
     let result = async {
         loop {
             tokio::select! {
-                _ = tokio::signal::ctrl_c() => {
+                _ = &mut shutdown => {
                     println!("helper shutting down");
                     break;
                 }
@@ -119,11 +132,17 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
                     dial_peer(&mut node, &ui, req.peer_id, req.addr).await;
                 }
                 _ = announce_tick.tick() => {
-                    broadcast_announce(&mut node, &ui, &announce).await;
+                    check_rpc_worker(&mut rpc_child, &session, &ui).await;
+                    // Stop advertising a worker that is gone, so coordinators
+                    // mark this machine stale instead of failing to connect.
+                    let worker_down = session.read().await.rpc_worker_up == Some(false);
+                    if !worker_down && broadcast_announce(&mut node, &ui, &announce).await {
+                        session.write().await.last_announce = Some(Instant::now());
+                    }
                 }
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {
                     while let Some(event) = node.next_event().await {
-                        handle_net_event(event, &ui).await;
+                        handle_net_event(event, &ui, &session).await;
                     }
                 }
             }
@@ -143,7 +162,7 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
 /// Poll until `ggml-rpc-server` accepts TCP, or fail if the child exits early.
 async fn wait_for_rpc_ready(host: &str, port: u16, child: &mut Child) -> Result<()> {
     let addr = format!("{host}:{port}");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
         if let Ok(Some(status)) = child.try_wait() {
             return Err(anyhow!(
@@ -155,9 +174,9 @@ async fn wait_for_rpc_ready(host: &str, port: u16, child: &mut Child) -> Result<
             .to_socket_addrs()
             .with_context(|| format!("resolve rpc addr {addr}"))?
             .collect();
-        let reachable = resolved.iter().any(|sa| {
-            TcpStream::connect_timeout(sa, Duration::from_millis(200)).is_ok()
-        });
+        let reachable = resolved
+            .iter()
+            .any(|sa| TcpStream::connect_timeout(sa, Duration::from_millis(200)).is_ok());
         if reachable {
             println!("rpc-server ready on {addr}");
             return Ok(());
@@ -186,7 +205,22 @@ async fn join_topic(node: &mut Core, ui: &UiHandle) -> Result<()> {
     }
 }
 
-async fn broadcast_announce(node: &mut Core, ui: &UiHandle, announce: &HelperAnnounce) {
+/// Flag the UI if the spawned RPC worker died.
+async fn check_rpc_worker(child: &mut Option<Child>, session: &Shared, ui: &UiHandle) {
+    let Some(c) = child.as_mut() else { return };
+    if let Ok(Some(status)) = c.try_wait() {
+        *child = None;
+        session.write().await.rpc_worker_up = Some(false);
+        ui.push(MeshEvent::Custom {
+            label: "RPC".to_string(),
+            detail: format!("ggml-rpc-server exited ({status})"),
+        })
+        .await;
+    }
+}
+
+/// Returns `true` if the announce was published.
+async fn broadcast_announce(node: &mut Core, ui: &UiHandle, announce: &HelperAnnounce) -> bool {
     let bytes = announce.encode();
     let size = bytes.len();
     let req = AppData::GossipsubBroadcastMessage {
@@ -207,10 +241,12 @@ async fn broadcast_announce(node: &mut Core, ui: &UiHandle, announce: &HelperAnn
             })
             .await;
             tracing::info!(endpoint = %announce.rpc_endpoint(), "announced rpc endpoint");
+            true
         }
         Err(e) => {
             // Mesh often not ready yet — retry on next tick.
             tracing::debug!(?e, "announce broadcast deferred");
+            false
         }
     }
 }
@@ -253,22 +289,32 @@ async fn dial_peer(node: &mut Core, ui: &UiHandle, peer_id_str: String, addr: St
     }
 }
 
-async fn handle_net_event(event: NetworkEvent, ui: &UiHandle) {
+async fn handle_net_event(event: NetworkEvent, ui: &UiHandle, session: &Shared) {
     match event {
         NetworkEvent::ConnectionEstablished {
             peer_id, endpoint, ..
         } => {
+            session.write().await.connected.insert(peer_id.to_string());
             ui.push(MeshEvent::PeerConnected {
                 peer_id: peer_id.to_string(),
                 addr: format!("{endpoint:?}"),
             })
             .await;
         }
-        NetworkEvent::ConnectionClosed { peer_id, .. } => {
-            ui.push(MeshEvent::PeerDisconnected {
-                peer_id: peer_id.to_string(),
-            })
-            .await;
+        NetworkEvent::ConnectionClosed {
+            peer_id,
+            num_established,
+            ..
+        } => {
+            // forge-ui discovery can open a second connection to a peer we
+            // already dialed; only the last one closing means it is gone.
+            if num_established == 0 {
+                session.write().await.connected.remove(&peer_id.to_string());
+                ui.push(MeshEvent::PeerDisconnected {
+                    peer_id: peer_id.to_string(),
+                })
+                .await;
+            }
         }
         NetworkEvent::GossipsubIncomingMessageHandled { source, data } => {
             let raw = data.into_iter().next().unwrap_or_default();

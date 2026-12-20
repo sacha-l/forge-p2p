@@ -96,6 +96,45 @@ impl InferenceCommand {
     }
 }
 
+impl InferenceCommand {
+    /// Build a long-running `llama-server` [`Command`] bound to localhost.
+    ///
+    /// Unlike [`InferenceCommand::to_command`] this carries no prompt: the model
+    /// is loaded (and its layers spread over `--rpc` devices) once, then prompts
+    /// arrive over llama-server's HTTP API. `-ngl 99` asks llama.cpp to place
+    /// every layer on a backend device (local GPU and/or RPC helpers) instead of
+    /// keeping them all on the local CPU.
+    pub fn to_server_command(&self, port: u16) -> Command {
+        let mut cmd = Command::new(self.server_binary_path());
+        cmd.arg("-m").arg(&self.model);
+        if !self.rpc_endpoints.is_empty() {
+            cmd.arg("--rpc").arg(self.rpc_endpoints.join(","));
+        }
+        // `-lv 4` makes llama.cpp print the device list and the per-device
+        // `model buffer size` lines the UI uses to show the layer split.
+        cmd.arg("-ngl")
+            .arg("99")
+            .arg("-lv")
+            .arg("4")
+            .arg("-c")
+            .arg(self.ctx_size.to_string())
+            .arg("--host")
+            .arg("127.0.0.1")
+            .arg("--port")
+            .arg(port.to_string());
+        cmd
+    }
+
+    /// Path to `llama-server`, regardless of `self.binary`.
+    pub fn server_binary_path(&self) -> PathBuf {
+        let name = LlamaBinary::Server.as_str();
+        match &self.bin_dir {
+            Some(dir) => dir.join(name),
+            None => PathBuf::from(name),
+        }
+    }
+}
+
 /// Preferred on-disk names for the llama.cpp RPC worker binary.
 ///
 /// Upstream renamed `rpc-server` → `ggml-rpc-server`; accept either.
@@ -159,5 +198,33 @@ mod tests {
         assert!(display.contains("--rpc"));
         assert!(display.contains("10.0.0.2:50052,10.0.0.3:50052"));
         assert!(display.contains("llama-cli"));
+    }
+
+    #[test]
+    fn server_command_has_rpc_and_localhost_bind() {
+        let cmd = InferenceCommand {
+            bin_dir: Some(PathBuf::from("/opt/llama/bin")),
+            binary: LlamaBinary::Server,
+            model: PathBuf::from("model.gguf"),
+            rpc_endpoints: vec!["10.0.0.2:50152".into(), "10.0.0.3:50152".into()],
+            prompt: String::new(),
+            n_predict: 0,
+            ctx_size: 2048,
+        };
+        let c = cmd.to_server_command(9081);
+        assert_eq!(c.get_program(), "/opt/llama/bin/llama-server");
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let joined = args.join(" ");
+        assert!(joined.contains("--rpc 10.0.0.2:50152,10.0.0.3:50152"));
+        assert!(joined.contains("--host 127.0.0.1"));
+        assert!(joined.contains("--port 9081"));
+        assert!(joined.contains("-c 2048"));
+        assert!(
+            !args.iter().any(|a| a == "-p"),
+            "server takes prompts over HTTP"
+        );
     }
 }

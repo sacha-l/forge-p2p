@@ -47,3 +47,26 @@ pub async fn drain_listen_info(node: &mut Core) -> (String, Vec<String>) {
         listen_addrs,
     )
 }
+
+/// Resolves on Ctrl-C, or SIGTERM on Unix (e.g. `kill`, process managers).
+pub async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}

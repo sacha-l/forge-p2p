@@ -34,3 +34,30 @@
 
 - **Context**: On this cloud VM, TCP `50052` is already LISTEN with no owning process (env/infra), so `ggml-rpc-server` failed to bind and llama-cli silently fell back to local CPU.
 - **Decision**: Default `--rpc-port` / demo script to `50152`; helper waits for TCP accept before announcing; main treats `Failed to connect` on stderr as a hard error.
+
+## Step 5 — forge-ui app panel (supersedes "Skip forge-ui for this POC")
+
+- **Context**: The app panel was a placeholder and main exited after one llama-cli run, so the UI had nothing to use.
+- **Decision**: A generic "local inference pool" panel, not tied to one industry. Main shows a status stepper, the pooled machines with the measured weight split, a prompt workspace with generic presets, streaming output with a run receipt, and in-tab history. Helper shows "lending compute" status. Per workflow §1a the panel has no peer list or dial form, because forge-ui's chrome owns those.
+- **Trade-off**: History lives only in the browser tab (it is lost on reload) so prompts are never written to disk.
+
+## Step 5 — Interactive mode keeps llama-server loaded (not llama-cli per prompt)
+
+- **Context**: Each llama-cli run reloads the model and copies every remote layer to the helpers again.
+- **Decision**: `main --interactive` starts `llama-server --rpc … -ngl 99` once, bound to 127.0.0.1, and proxies `/v1/chat/completions` (streamed) through `POST /api/inference/generate` as SSE. One-shot llama-cli mode is unchanged for `demo.sh` and scripting.
+- **Trade-off**: llama.cpp fixes RPC devices at load time, so a changed pool needs an explicit reload (the UI offers it). If the pool shrinks, the next prompt can fail until you reload.
+
+## Step 5 — Weight split comes from llama.cpp's own log
+
+- **Decision**: Run llama-server with `-lv 4` and parse `… <DEVICE> model buffer size = N MiB`. `RPC[host:port]` maps to that helper; every other device (CPU, Metal, CUDA…) counts as this machine.
+- **Why**: At the default verbosity llama.cpp b12699 prints no buffer lines. Parsing gives real numbers without patching llama.cpp. It is best-effort: if the format changes, the bar hides and the rest still works.
+
+## Step 5 — Connection tracking uses `num_established`
+
+- **Context**: forge-ui's discovery can dial a peer the app already dialed. When the duplicate connection closes, `ConnectionClosed` fires while another connection is still open.
+- **Decision**: Treat a peer as disconnected only when `num_established == 0`. Before this, both sides reported 0 peers (and the mesh dropped the node) while gossip was still flowing.
+
+## Step 5 — Shut down on SIGTERM as well as Ctrl-C
+
+- **Context**: On SIGTERM the process died without dropping its children, which orphaned `llama-server` / `ggml-rpc-server`. An orphaned llama-server kept holding the helper's single RPC client slot.
+- **Decision**: Both roles stop on Ctrl-C or SIGTERM (`node::shutdown_signal`). That runs the normal teardown: the helper kills its worker, and main's supervisor drops its `kill_on_drop` child.

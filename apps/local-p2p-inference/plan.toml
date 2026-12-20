@@ -68,3 +68,18 @@ apis = ["BootstrapConfig::with_bootnodes", "CoreBuilder", "AppData::GossipsubBro
 test_criteria = "cargo test passes including two-node announce discovery within 30s."
 test_command = "cargo test"
 validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 5
+title = "forge-ui app panel + interactive llama-server session"
+description = """
+main --interactive keeps llama-server loaded across the discovered helpers \
+(--rpc, -ngl 99) and serves prompts from the forge-ui app panel: status \
+stepper, pooled machines with measured weight split, prompt presets, streamed \
+output (SSE) with a run receipt, and in-tab history. Helper panel shows \
+lending-compute status. Routes: /api/inference/{status,generate,restart}."""
+files = ["src/api.rs", "src/engine.rs", "src/session.rs", "src/main_role.rs", "src/helper.rs", "static/"]
+apis = ["ForgeUI::with_routes", "MeshEvent::Custom", "NetworkEvent::ConnectionClosed"]
+test_criteria = "Unit tests for server argv, split-line parser, pool-change detection; manual two-process run reaches Ready and streams a completion."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# End-to-end demo on one machine: helper ggml-rpc-server + main llama-cli over SwarmNL.
+# End-to-end demo on one machine: helper ggml-rpc-server + main over SwarmNL.
+#   default        main runs one llama-cli prompt and exits
+#   INTERACTIVE=1  main keeps llama-server loaded; type prompts in the web UI
 # Requires: llama.cpp >= b12658 built with GGML_RPC=ON, a GGUF model, cargo release build.
 set -euo pipefail
 
@@ -15,6 +17,9 @@ N_PREDICT="${N_PREDICT:-24}"
 RPC_PORT="${RPC_PORT:-50152}"
 HELPER_TCP="${HELPER_TCP:-53000}"
 MAIN_TCP="${MAIN_TCP:-53100}"
+HELPER_UI="${HELPER_UI:-8080}"
+MAIN_UI="${MAIN_UI:-8081}"
+INTERACTIVE="${INTERACTIVE:-0}"
 
 log() { printf '[demo] %s\n' "$*"; }
 die() { printf '[demo] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -31,7 +36,7 @@ elif [[ -x "$BIN_DIR/rpc-server" ]]; then
 else
   die "missing $BIN_DIR/ggml-rpc-server — build llama.cpp with -DGGML_RPC=ON (see README)"
 fi
-need_bin llama-cli
+if [[ "$INTERACTIVE" == "1" ]]; then need_bin llama-server; else need_bin llama-cli; fi
 [[ -f "$MODEL" ]] || die "missing model at $MODEL (set MODEL=... or run scripts/fetch-model.sh)"
 
 cd "$ROOT"
@@ -58,7 +63,7 @@ log "starting helper (tcp=$HELPER_TCP rpc=$RPC_PORT) — log: $HELPER_LOG"
   --rpc-port "$RPC_PORT" \
   --tcp-port "$HELPER_TCP" \
   --udp-port $((HELPER_TCP + 1)) \
-  --ui-port 8080 \
+  --ui-port "$HELPER_UI" \
   --spawn-rpc-server \
   --llama-bin-dir "$BIN_DIR" \
   --announce-every-secs 2 \
@@ -76,20 +81,29 @@ HELPER_PEER="$(grep -m1 '^PeerId:' "$HELPER_LOG" | awk '{print $2}')"
 [[ -n "$HELPER_PEER" ]] || die "helper did not print PeerId; see $HELPER_LOG"
 log "helper PeerId=$HELPER_PEER"
 
-log "starting main — will dial helper and spawn llama-cli"
-"$APP" main \
-  --model "$MODEL" \
-  --prompt "$PROMPT" \
-  --n-predict "$N_PREDICT" \
-  --tcp-port "$MAIN_TCP" \
-  --udp-port $((MAIN_TCP + 1)) \
-  --ui-port 8081 \
-  --wait-for-helpers 1 \
-  --discovery-timeout-secs 60 \
-  --spawn \
-  --llama-bin-dir "$BIN_DIR" \
-  --dial-peer-id "$HELPER_PEER" \
+COMMON_MAIN=(
+  --model "$MODEL"
+  --tcp-port "$MAIN_TCP"
+  --udp-port $((MAIN_TCP + 1))
+  --ui-port "$MAIN_UI"
+  --wait-for-helpers 1
+  --llama-bin-dir "$BIN_DIR"
+  --dial-peer-id "$HELPER_PEER"
   --dial-addr "/ip4/127.0.0.1/tcp/${HELPER_TCP}"
+)
 
-log "done. Helper UI http://127.0.0.1:8080  Main UI http://127.0.0.1:8081"
+if [[ "$INTERACTIVE" == "1" ]]; then
+  log "starting main (interactive) — model loads once, then prompts come from the UI"
+  log "open http://127.0.0.1:${MAIN_UI}  (helper: http://127.0.0.1:${HELPER_UI}); Ctrl-C to stop"
+  "$APP" main "${COMMON_MAIN[@]}" --interactive --ctx-size "${CTX_SIZE:-4096}"
+else
+  log "starting main — will dial helper and spawn llama-cli"
+  "$APP" main "${COMMON_MAIN[@]}" \
+    --prompt "$PROMPT" \
+    --n-predict "$N_PREDICT" \
+    --discovery-timeout-secs 60 \
+    --spawn
+fi
+
+log "done. Helper UI http://127.0.0.1:${HELPER_UI}  Main UI http://127.0.0.1:${MAIN_UI}"
 log "helper log kept at $HELPER_LOG"

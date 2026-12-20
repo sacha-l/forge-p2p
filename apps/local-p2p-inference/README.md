@@ -57,7 +57,7 @@ The same setup works for an air-gapped office with no internet connection at all
 |-------|------|
 | **`llama-cli` / `llama-server` (main)** | Loads the GGUF, runs the prompt, spreads layers/KV across local + `--rpc` devices |
 | **`ggml-rpc-server` (helper)** | Exposes CPU/GPU compute over llama.cpp’s RPC TCP port |
-| **`local-p2p-inference` helper/main** | SwarmNL node: gossip announce / collect `host:port`, forge-ui mesh, optional spawn of the binaries above |
+| **`local-p2p-inference` helper/main** | SwarmNL node: gossip announce / collect `host:port`, forge-ui app panel + mesh, spawns / supervises the binaries above |
 | **`forge-ui`** | Split-pane web UI: app panel + live mesh / event log; dial via Peers tab or localhost/mDNS discovery |
 | **SwarmNL (libp2p)** | Peer dial + gossip topic `p2p-inference` — **not** the model data plane |
 
@@ -116,10 +116,29 @@ flowchart LR
 
 ## Ports (app index 3)
 
-| Role   | SwarmNL TCP/UDP | forge-ui | llama.cpp RPC (`ggml-rpc-server`) |
-|--------|-----------------|----------|-------------------------------------|
-| helper | 53000 / 53001   | 8080     | **50152** (default; avoid 50052 if occupied) |
-| main   | 53100 / 53101   | 8081     | — (client via `--rpc`) |
+| Role   | SwarmNL TCP/UDP | forge-ui | llama.cpp |
+|--------|-----------------|----------|-----------|
+| helper | 53000 / 53001   | 8080     | RPC worker **50152** (default; avoid 50052 if occupied) |
+| main   | 53100 / 53101   | 8081     | `llama-server` on **127.0.0.1:9081** in `--interactive` mode (`--engine-port`, default ui-port + 1000) |
+
+## Using the UI
+
+Run main with `--interactive` (or `INTERACTIVE=1 ./scripts/demo.sh`) and open **http://127.0.0.1:8081**. The left panel is the app; forge-ui's Mesh / Peers tabs and the event log sit around it as usual.
+
+**Coordinator (main)**
+
+1. **Find machines → Load the model across the pool → Ready.** A three-step status explains what is happening. Once `--wait-for-helpers` helpers are announcing, main starts `llama-server --rpc <helpers>` once. The model's layers are copied to the helpers a single time, so later prompts are fast.
+2. **Pooled machines.** This machine plus every helper heard on gossip, with its RPC endpoint, memory hint and freshness. A split bar shows how many MiB of weights each machine actually holds, read from llama.cpp's own load log. If the set of helpers changes, a **Reload with N machines** button appears, because llama.cpp fixes its RPC devices at load time.
+3. **Prompt.** Free-form, or one of the generic tasks (Summarise, Rewrite plainly, Extract key points, Draft a reply). **Run on pool** (⌘/Ctrl+Enter) streams the answer token by token. **Stop** cancels it.
+4. **Receipt.** Every answer lists the model, the machines and helper endpoints used, tokens in and out, time and tok/s.
+5. **This session.** Earlier prompts and answers, held only in the browser tab and cleared on reload. Nothing is written to disk.
+6. **Where does my prompt go?** The trust boundary in plain words (see *Honest limits*).
+
+If a helper's RPC worker can't be reached, llama.cpp would quietly fall back to local-only. The app treats that as an error and shows llama-server's output, so a pooled run is never claimed falsely.
+
+**Helper.** The helper's UI (http://127.0.0.1:8080) shows whether this machine is lending compute: whether its RPC worker is running, when it last announced, and whether a coordinator is connected. If the worker dies, the helper stops announcing it.
+
+App routes (merged into forge-ui via `with_routes`): `GET /api/inference/status`, `POST /api/inference/generate` (SSE stream), `POST /api/inference/restart`.
 
 ## One-machine demo (two processes)
 
@@ -136,7 +155,13 @@ From `apps/local-p2p-inference`:
 ./scripts/demo.sh
 ```
 
-`demo.sh` starts a helper that spawns `ggml-rpc-server`, dials it from main over SwarmNL, waits for a gossip announce, then runs:
+For the web UI instead of a single prompt:
+
+```bash
+INTERACTIVE=1 ./scripts/demo.sh   # then open http://127.0.0.1:8081
+```
+
+`demo.sh` starts a helper that spawns `ggml-rpc-server`, dials it from main over SwarmNL, waits for a gossip announce, then (by default) runs:
 
 ```text
 llama-cli -m …/tiny.gguf --rpc 127.0.0.1:50152 -p "…" -n 24 …
@@ -144,7 +169,7 @@ llama-cli -m …/tiny.gguf --rpc 127.0.0.1:50152 -p "…" -n 24 …
 
 Open **http://127.0.0.1:8080** (helper) and **http://127.0.0.1:8081** (main) to see both peers in the mesh panel.
 
-Override paths with env vars: `LLAMA_BIN_DIR`, `MODEL`, `PROMPT`, `N_PREDICT`.
+Override with env vars: `LLAMA_BIN_DIR`, `MODEL`, `PROMPT`, `N_PREDICT`, `INTERACTIVE`, `CTX_SIZE`, and ports `RPC_PORT`, `HELPER_TCP`, `MAIN_TCP`, `HELPER_UI`, `MAIN_UI`.
 
 ## Two real laptops on the same Wi‑Fi
 
@@ -210,7 +235,7 @@ Main prints the exact `llama-cli … --rpc 192.168.1.20:50152 …` line, then (w
 git clone --branch b12699 https://github.com/ggml-org/llama.cpp
 cd llama.cpp
 cmake -B build -DGGML_RPC=ON -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j --target ggml-rpc-server llama-cli
+cmake --build build -j --target ggml-rpc-server llama-cli llama-server
 ```
 
 GPU backends (`GGML_CUDA`, etc.) are optional; RPC works with CPU. The worker binary is named `ggml-rpc-server` on current llama.cpp (older checkouts used `rpc-server`).
@@ -219,10 +244,11 @@ GPU backends (`GGML_CUDA`, etc.) are optional; RPC works with CPU. The worker bi
 
 ```text
 local-p2p-inference helper --rpc-port 50152 [--rpc-host LAN_IP] [--spawn-rpc-server]
+local-p2p-inference main --model path.gguf --interactive [--ctx-size 4096] [--wait-for-helpers N] [--dial-peer-id …]
 local-p2p-inference main --model path.gguf [--spawn] [--prompt …] [--dial-peer-id …]
 ```
 
-Without `--spawn`, main only prints the command (no model required for a coordination smoke test).
+`--interactive` keeps main running with `llama-server` loaded across the pool and takes prompts from the web UI. Without it, main does one run: it prints the `llama-cli` command, and with `--spawn` it runs it (no model is needed for a print-only coordination smoke test).
 
 ## Tests
 

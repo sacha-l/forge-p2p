@@ -7,22 +7,215 @@
     <link rel="stylesheet" href="/app/app.css" />
   </head>
   <body>
-    <div id="root">
-      <header>
-        <h2 id="title">local P2P inference</h2>
-        <p class="lede">
-          SwarmNL discovers helpers; llama.cpp RPC does the split inference. Prompts stay on the LAN.
+    <main id="root">
+      <header class="hero">
+        <span class="role-badge" id="role-badge">Connecting…</span>
+        <h1 id="title">Local inference pool</h1>
+        <p class="lede" id="lede">
+          One language model, split across the machines on your own network.
         </p>
       </header>
-      <section>
-        <h3>Role</h3>
-        <p id="role">loading…</p>
+
+      <!-- Shown while /api/inference/status is unreachable -->
+      <section id="view-offline" class="card notice" hidden>
+        <h2>Waiting for the local app</h2>
+        <p>
+          This panel talks to the <code>local-p2p-inference</code> process on
+          this machine. If it was stopped, start it again; the panel reconnects
+          on its own.
+        </p>
       </section>
-      <section>
-        <h3>Status</h3>
-        <ul id="log" aria-live="polite"></ul>
-      </section>
-    </div>
+
+      <!-- ================= MAIN (prompt side) ================= -->
+      <div id="view-main" hidden>
+        <section class="card notice" id="oneshot-note" hidden>
+          <h2>One-shot mode</h2>
+          <p>
+            This coordinator was started without <code>--interactive</code>, so it
+            runs one <code>llama-cli</code> prompt from the command line and exits.
+            Restart it with <code>--interactive</code> to type prompts here.
+          </p>
+        </section>
+
+        <ol class="stepper" id="stepper" aria-live="polite">
+          <li data-step="find">
+            <span class="marker" aria-hidden="true"></span>
+            <div>
+              <strong>Find machines</strong>
+              <p class="why" id="why-find"></p>
+            </div>
+          </li>
+          <li data-step="load">
+            <span class="marker" aria-hidden="true"></span>
+            <div>
+              <strong>Load the model across the pool</strong>
+              <p class="why" id="why-load"></p>
+            </div>
+          </li>
+          <li data-step="ready">
+            <span class="marker" aria-hidden="true"></span>
+            <div>
+              <strong>Ready for prompts</strong>
+              <p class="why" id="why-ready"></p>
+            </div>
+          </li>
+        </ol>
+
+        <section class="card" id="engine-error" hidden>
+          <div class="card-head">
+            <h2>The model could not be loaded</h2>
+            <button type="button" class="ghost" id="retry-btn">Try again</button>
+          </div>
+          <p class="error-msg" id="engine-error-msg"></p>
+          <details>
+            <summary>llama-server output</summary>
+            <pre id="engine-tail"></pre>
+          </details>
+        </section>
+
+        <section class="card" id="machines-card">
+          <div class="card-head">
+            <h2>Pooled machines</h2>
+            <button type="button" class="ghost" id="restart-btn" hidden></button>
+          </div>
+          <div class="split" id="split" hidden>
+            <div class="split-bar" id="split-bar" role="img"></div>
+            <p class="split-caption" id="split-caption"></p>
+          </div>
+          <ul class="machines" id="machines"></ul>
+          <p class="hint" id="machines-hint"></p>
+        </section>
+
+        <section class="card" id="workspace">
+          <div class="card-head">
+            <h2>Prompt</h2>
+            <span class="pill" id="model-name" hidden></span>
+          </div>
+          <div class="presets" role="radiogroup" aria-label="Task">
+            <button type="button" class="chip" role="radio" data-preset="free" aria-checked="true">Ask anything</button>
+            <button type="button" class="chip" role="radio" data-preset="summarise" aria-checked="false">Summarise</button>
+            <button type="button" class="chip" role="radio" data-preset="plain" aria-checked="false">Rewrite plainly</button>
+            <button type="button" class="chip" role="radio" data-preset="extract" aria-checked="false">Extract key points</button>
+            <button type="button" class="chip" role="radio" data-preset="reply" aria-checked="false">Draft a reply</button>
+          </div>
+          <label class="sr-only" for="prompt">Prompt</label>
+          <textarea
+            id="prompt"
+            rows="7"
+            spellcheck="true"
+            placeholder="Ask a question, or paste text to work on. It is processed only by the machines listed above."
+          ></textarea>
+          <div class="controls">
+            <label class="num">
+              Max tokens
+              <input type="number" id="max-tokens" value="256" min="1" max="4096" step="1" />
+            </label>
+            <label class="num">
+              Temperature
+              <input type="number" id="temperature" value="0.7" min="0" max="2" step="0.1" />
+            </label>
+            <span class="spacer"></span>
+            <span class="reason" id="run-reason" aria-live="polite"></span>
+            <button type="button" class="ghost" id="stop-btn" hidden>Stop</button>
+            <button type="button" class="primary" id="run-btn" disabled>
+              Run on pool <kbd>⌘↵</kbd>
+            </button>
+          </div>
+        </section>
+
+        <section class="card" id="output-card" hidden>
+          <div class="card-head">
+            <h2 id="output-title">Response</h2>
+            <button type="button" class="ghost" id="copy-btn">Copy</button>
+          </div>
+          <div class="output" id="output" aria-live="polite"></div>
+          <dl class="receipt" id="receipt" hidden></dl>
+        </section>
+
+        <section class="card" id="history-card" hidden>
+          <div class="card-head">
+            <h2>This session</h2>
+            <span class="hint">Kept in this tab only, gone on reload</span>
+          </div>
+          <ol class="history" id="history"></ol>
+        </section>
+
+        <details class="card trust">
+          <summary>Where does my prompt go?</summary>
+          <ul>
+            <li>
+              <strong>Your text stays on this machine.</strong> The prompt is
+              tokenised here, and the answer is assembled here. No cloud API,
+              account or internet connection is involved.
+            </li>
+            <li>
+              <strong>Helpers see numbers, not text.</strong> Each helper runs some
+              of the model's layers and only receives intermediate activations
+              over llama.cpp RPC.
+            </li>
+            <li>
+              <strong>Use a network you trust.</strong> Those activations cross
+              the LAN unencrypted, and research shows they can be used to
+              reconstruct a prompt. Anyone who can watch this network could see
+              them, so treat “stays in the room” as “stays on this network”.
+            </li>
+            <li>
+              <strong>Discovery is not access control.</strong> Gossip and mDNS
+              help machines find each other; they do not keep anyone out.
+            </li>
+          </ul>
+        </details>
+      </div>
+
+      <!-- ================= HELPER (compute side) ================= -->
+      <div id="view-helper" hidden>
+        <section class="card helper-hero">
+          <span class="pulse" id="helper-pulse" aria-hidden="true"></span>
+          <div>
+            <h2 id="helper-headline">Lending compute to the pool</h2>
+            <p id="helper-sub"></p>
+          </div>
+        </section>
+
+        <section class="card">
+          <dl class="facts">
+            <div>
+              <dt>RPC worker</dt>
+              <dd><code id="helper-endpoint">—</code> <span class="tag" id="helper-worker"></span></dd>
+            </div>
+            <div>
+              <dt>Announcing</dt>
+              <dd id="helper-announce">—</dd>
+            </div>
+            <div>
+              <dt>Connected peers</dt>
+              <dd id="helper-peers">—</dd>
+            </div>
+          </dl>
+        </section>
+
+        <details class="card trust" open>
+          <summary>What this machine is doing</summary>
+          <ul>
+            <li>
+              It runs llama.cpp's RPC worker, which holds some of the model's
+              layers in this machine's memory and computes them on request.
+            </li>
+            <li>
+              The coordinator finds it because this app announces the worker's
+              <code>host:port</code> on the <code>p2p-inference</code> gossip topic
+              every few seconds.
+            </li>
+            <li>
+              Prompts never arrive here as text, only intermediate activations.
+              They are not encrypted, so keep the worker on a trusted network
+              and behind a firewall.
+            </li>
+            <li>Leave this window open: closing the app removes this machine from the pool.</li>
+          </ul>
+        </details>
+      </div>
+    </main>
     <script src="/app/app.js"></script>
   </body>
 </html>

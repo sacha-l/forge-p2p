@@ -4,16 +4,16 @@ branch = "cursor/local-p2p-inference-e2bd"
 created = "2026-12-14T07:54:00Z"
 
 [progress]
-total_steps = 4
-current_step = 4
+total_steps = 5
+current_step = 5
 status = "complete"
-last_completed_step = 4
-last_updated = "2026-12-14T08:15:00Z"
+last_completed_step = 5
+last_updated = "2026-12-14T11:00:00Z"
 
 [current_step]
-title = "Integration test, README, registry"
+title = "forge-ui app panel + interactive llama-server session"
 attempt = 1
-files_modified = ["tests/integration.rs", "README.md", "scripts/demo.sh", "scripts/build-llama.sh"]
+files_modified = ["src/api.rs", "src/engine.rs", "src/session.rs", "src/main_role.rs", "src/helper.rs", "src/command.rs", "src/node.rs", "src/main.rs", "static/index.html", "static/app.js", "static/app.css", "scripts/demo.sh", "scripts/build-llama.sh", "README.md", "decisions.md"]
 
 [blocker]
 step = 0

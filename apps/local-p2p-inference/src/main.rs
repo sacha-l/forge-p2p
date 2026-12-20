@@ -87,6 +87,7 @@ enum Role {
         #[arg(long, default_value_t = 32)]
         n_predict: i32,
 
+        /// Context window. Interactive mode wants room for pasted text: try 4096.
         #[arg(long, default_value_t = 512)]
         ctx_size: u32,
 
@@ -125,6 +126,15 @@ enum Role {
 
         #[arg(long)]
         dial_addr: Option<String>,
+
+        /// Stay running: load the model once across the pool (llama-server)
+        /// and take prompts from the web UI instead of a single --prompt run.
+        #[arg(long)]
+        interactive: bool,
+
+        /// Localhost port for the managed llama-server (default: ui-port + 1000).
+        #[arg(long)]
+        engine_port: Option<u16>,
     },
 }
 
@@ -132,9 +142,8 @@ enum Role {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                "local_p2p_inference=info,forge_ui=info".into()
-            }),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "local_p2p_inference=info,forge_ui=info".into()),
         )
         .init();
 
@@ -185,6 +194,8 @@ async fn main() -> Result<()> {
             boot_addr,
             dial_peer_id,
             dial_addr,
+            interactive,
+            engine_port,
         } => {
             main_role::run(MainOpts {
                 tcp_port,
@@ -202,6 +213,8 @@ async fn main() -> Result<()> {
                 boot_addr,
                 dial_peer_id,
                 dial_addr,
+                interactive,
+                engine_port: engine_port.unwrap_or_else(|| ui_port.saturating_add(1000)),
             })
             .await
         }
