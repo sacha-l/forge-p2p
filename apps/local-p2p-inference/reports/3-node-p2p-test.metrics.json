@@ -1,0 +1,133 @@
+{
+  "syncing": {
+    "cold_start_both_helpers_ms": 9254,
+    "cold_engine_ready_ms": 1316,
+    "cold_live_endpoints": [
+      "127.0.0.1:50152",
+      "127.0.0.1:50153"
+    ],
+    "cold_split": [
+      {
+        "label": "This machine",
+        "kind": "local",
+        "endpoint": null,
+        "mib": 35.16,
+        "stale": false,
+        "in_use": true
+      },
+      {
+        "label": "Helper \u2026wsp8vU",
+        "kind": "helper",
+        "endpoint": "127.0.0.1:50152",
+        "mib": 301.48,
+        "stale": false,
+        "in_use": true
+      },
+      {
+        "label": "Helper \u2026WLsLiy",
+        "kind": "helper",
+        "endpoint": "127.0.0.1:50153",
+        "mib": 299.54,
+        "stale": false,
+        "in_use": true
+      }
+    ],
+    "cold_active_rpc": [
+      "127.0.0.1:50152",
+      "127.0.0.1:50153"
+    ],
+    "late_join_2node_ready_ms": 11204,
+    "late_join_pool_changed_ms": 4955,
+    "late_join_reload_ready_ms": 1098,
+    "rejoin_live_ms": 5158,
+    "rejoin_reload_ready_ms": 1727
+  },
+  "gossiping": {
+    "helper1_announce_log_hits": 2,
+    "helper2_announce_log_hits": 3,
+    "announce_every_secs": 2,
+    "stale_after_secs": 15,
+    "topology": "helper-2 --boot\u2192 helper-1 \u2190dial-- main; helper-2 UI :8095 outside main discovery",
+    "helper1_announces_per_10s": 4,
+    "helper2_announces_per_10s": 4,
+    "helper1_connected_peers": 0,
+    "helper2_connected_peers": 0,
+    "main_connected_peers": 1,
+    "helper2_direct_libp2p_to_main": false,
+    "main_saw_helper2_announce": true,
+    "relay_mode": "announce_via_gossip_without_direct_libp2p"
+  },
+  "bench": {
+    "three_node": {
+      "done": {
+        "elapsed_ms": 3222,
+        "machines": 3,
+        "model": "tiny.gguf",
+        "prompt_tokens": 30,
+        "rpc": [
+          "127.0.0.1:50152",
+          "127.0.0.1:50153"
+        ],
+        "tokens": 32,
+        "tokens_per_sec": 11.553984876206506
+      },
+      "ttft_ms": 574,
+      "total_ms": 3258
+    },
+    "two_node": {
+      "done": {
+        "elapsed_ms": 2447,
+        "machines": 2,
+        "model": "tiny.gguf",
+        "prompt_tokens": 30,
+        "rpc": [
+          "127.0.0.1:50152"
+        ],
+        "tokens": 32,
+        "tokens_per_sec": 15.003249897518122
+      },
+      "ttft_ms": 403,
+      "total_ms": 2470
+    },
+    "local_only": {
+      "ready_ms": 1575,
+      "done": {
+        "elapsed_ms": 1650,
+        "machines": 1,
+        "model": "tiny.gguf",
+        "prompt_tokens": 30,
+        "rpc": [],
+        "tokens": 30,
+        "tokens_per_sec": 22.022417302026064
+      },
+      "ttft_ms": 375,
+      "total_ms": 1688
+    }
+  },
+  "expiry": {
+    "soft_stop_stale_detected": 1,
+    "soft_stop_stale_ms": 13509,
+    "sigkill_missing_endpoints_detected": 1,
+    "sigkill_to_missing_ms": 14366,
+    "expected_stale_after_secs": 15,
+    "generate_while_dead": {
+      "outcome": "error",
+      "error": {
+        "message": "stream interrupted: error decoding response body"
+      }
+    },
+    "survivor_reload_ready_ms": 1510
+  },
+  "shutdown": {
+    "leftover_ports": [],
+    "leftover_procs": "",
+    "clean": true
+  },
+  "meta": {
+    "model": "tiny.gguf",
+    "prompt": "Write one short sentence about peer-to-peer networking.\n",
+    "n_predict": 32,
+    "log_dir": "/agent/repos/forge-p2p/apps/local-p2p-inference/scripts/logs/three-node-20261225T225219Z",
+    "completed_at": "2026-12-25T22:54:21Z"
+  }
+}

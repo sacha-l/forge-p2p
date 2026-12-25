@@ -1,2 +1,3 @@
 /target/
 *.pk8
+/scripts/logs/

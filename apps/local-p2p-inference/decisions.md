@@ -81,3 +81,9 @@
 
 - **Context**: When a helper's RPC worker dies mid-session, llama.cpp aborts `llama-server`. The stderr reader already flipped `engine` to `error`, but the supervisor only `wait()`ed the child on the next `Start` or on shutdown, leaving a `<defunct>` zombie until then.
 - **Decision**: The engine supervisor periodically `try_wait()`s the running child and clears it (updating status if needed) so a helper dropout cannot leave a zombie while the UI shows the failure.
+
+## 3-node scenario harness — gossip relay without discovery dial
+
+- **Context**: Measuring whether helper-2 announces reach main through the mesh (not only via forge-ui localhost auto-dial).
+- **Decision**: `scripts/three-node-scenario.sh` places helper-2’s UI on `:8095` (outside main’s discovery probe range `8079..=8082`), boots helper-2 onto helper-1, and dials only helper-1 from main. Success criterion: main sees `127.0.0.1:50153` while `machines[].connected` for that endpoint is `false`.
+- **Trade-off**: Slightly less convenient multi-UI demo layout; clearer proof of gossipsub relay for the report.
