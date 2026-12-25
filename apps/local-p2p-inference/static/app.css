@@ -551,6 +551,15 @@ textarea {
   font-size: 0.82rem;
 }
 
+.receipt .wide.warn {
+  color: var(--warn);
+}
+
+#local-only-banner,
+#helper-lost-banner {
+  border-color: #f0d9b0;
+}
+
 /* ---------- History ---------- */
 
 .history {

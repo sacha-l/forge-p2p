@@ -227,6 +227,21 @@ impl SessionState {
             EngineStatus::Loading | EngineStatus::Ready | EngineStatus::Error { .. }
         );
         let pool_changed = self.interactive && engine_started && live != self.active_rpc;
+        // Endpoints the running engine still depends on that are no longer live.
+        let missing_endpoints: Vec<String> = self
+            .active_rpc
+            .iter()
+            .filter(|ep| !live.contains(ep))
+            .cloned()
+            .collect();
+        // True when the loaded engine has no --rpc list (local-only). Never
+        // silent: the UI must show this so a pooled run is never claimed falsely.
+        let local_only = self.interactive
+            && matches!(
+                self.engine,
+                EngineStatus::Loading | EngineStatus::Ready | EngineStatus::Error { .. }
+            )
+            && self.active_rpc.is_empty();
 
         json!({
             "role": self.role,
@@ -238,6 +253,8 @@ impl SessionState {
             "engine": self.engine,
             "active_rpc": self.active_rpc,
             "pool_changed": pool_changed,
+            "missing_endpoints": missing_endpoints,
+            "local_only": local_only,
             "machines": machines,
             "engine_tail": self.engine_tail,
             "runs": self.runs,
@@ -290,11 +307,53 @@ mod tests {
         s.active_rpc = s.live_endpoints();
         s.engine = EngineStatus::Ready;
         assert_eq!(s.snapshot()["pool_changed"], false);
+        assert_eq!(s.snapshot()["local_only"], false);
+        assert!(s.snapshot()["missing_endpoints"]
+            .as_array()
+            .is_some_and(|a| a.is_empty()));
 
         s.record_helper(announce("peer-b", 50153));
         let snap = s.snapshot();
         assert_eq!(snap["pool_changed"], true);
         assert_eq!(snap["live_helpers"], 2);
         assert_eq!(snap["machines"].as_array().map(Vec::len), Some(3));
+    }
+
+    #[test]
+    fn local_only_flag_when_engine_has_no_rpc() {
+        let shared = SessionState::new_main(PathBuf::from("m.gguf"), 1, true);
+        let mut s = shared.try_write().expect("lock");
+        s.engine = EngineStatus::Ready;
+        s.active_rpc.clear();
+        let snap = s.snapshot();
+        assert_eq!(snap["local_only"], true);
+        assert_eq!(snap["pool_changed"], false);
+    }
+
+    #[test]
+    fn missing_endpoints_when_helper_goes_stale() {
+        let shared = SessionState::new_main(PathBuf::from("m.gguf"), 1, true);
+        let mut s = shared.try_write().expect("lock");
+        s.record_helper(announce("peer-a", 50152));
+        s.active_rpc = vec!["10.0.0.2:50152".into()];
+        s.engine = EngineStatus::Ready;
+        // Force the announce past STALE_AFTER without waiting wall-clock time.
+        if let Some(h) = s.helpers.get_mut("peer-a") {
+            h.last_seen = Instant::now() - STALE_AFTER - Duration::from_secs(1);
+        }
+        let snap = s.snapshot();
+        assert_eq!(snap["pool_changed"], true);
+        assert_eq!(snap["local_only"], false);
+        assert_eq!(
+            snap["missing_endpoints"],
+            serde_json::json!(["10.0.0.2:50152"])
+        );
+        let machines = snap["machines"].as_array().expect("machines");
+        let helper = machines
+            .iter()
+            .find(|m| m["kind"] == "helper")
+            .expect("helper row");
+        assert_eq!(helper["stale"], true);
+        assert_eq!(helper["in_use"], true);
     }
 }

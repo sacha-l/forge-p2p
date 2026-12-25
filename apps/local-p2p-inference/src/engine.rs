@@ -51,6 +51,7 @@ pub async fn supervise(
             EngineCmd::Start => {
                 if let Some(mut old) = child.take() {
                     let _ = old.kill().await;
+                    let _ = old.wait().await;
                 }
                 match start(&cfg, &state, &ui, &http).await {
                     Ok(c) => child = Some(c),
@@ -72,6 +73,7 @@ pub async fn supervise(
     }
     if let Some(mut c) = child {
         let _ = c.kill().await;
+        let _ = c.wait().await;
     }
 }
 
@@ -102,7 +104,10 @@ async fn start(
         ctx_size: cfg.ctx_size,
     };
     let detail = if rpc.is_empty() {
-        "loading model on this machine only (no helpers)".to_string()
+        // Surface loudly: llama.cpp would otherwise look identical to a pooled
+        // run, and the UI must never claim helpers are in use when they are not.
+        "LOCAL ONLY — loading model on this machine (no live helpers in --rpc)"
+            .to_string()
     } else {
         format!(
             "loading model across {} machines (--rpc {})",
@@ -113,7 +118,7 @@ async fn start(
     println!("Engine: {detail}");
     ui.push(MeshEvent::Custom {
         label: "ENGINE".into(),
-        detail,
+        detail: detail.clone(),
     })
     .await;
 

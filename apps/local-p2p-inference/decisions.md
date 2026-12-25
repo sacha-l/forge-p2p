@@ -61,3 +61,18 @@
 
 - **Context**: On SIGTERM the process died without dropping its children, which orphaned `llama-server` / `ggml-rpc-server`. An orphaned llama-server kept holding the helper's single RPC client slot.
 - **Decision**: Both roles stop on Ctrl-C or SIGTERM (`node::shutdown_signal`). That runs the normal teardown: the helper kills its worker, and main's supervisor drops its `kill_on_drop` child.
+
+## Polish — llama-cli `--single-turn` + `-ngl 99` for one-shot
+
+- **Context**: llama.cpp ≥ b12699 made `llama-cli` conversational; `-p` alone left an interactive session after the first answer. Without `-ngl`, RPC helpers often got no layers.
+- **Decision**: One-shot argv always includes `--single-turn`; when `--rpc` is set it also passes `-ngl 99` (same intent as interactive `llama-server`).
+
+## Polish — explicit local-only / helper-lost UI
+
+- **Context**: Requirement: never silently claim a pooled run when the engine has an empty `--rpc` list or helpers dropped after load.
+- **Decision**: Status JSON gains `local_only` and `missing_endpoints`; the panel shows banners + confirm-before-reload when no helpers are live. Engine log line says `LOCAL ONLY` when starting without RPC.
+
+## Polish — demo process-group cleanup
+
+- **Context**: Orphaned `ggml-rpc-server` after Ctrl-C / crash blocked the next demo on the RPC port.
+- **Decision**: `demo.sh` starts the helper under `setsid`, kills the process group on EXIT/INT/TERM, and frees demo-owned ports at start and teardown. `setup.sh` wraps build-llama + fetch-model for the 3-command quickstart.

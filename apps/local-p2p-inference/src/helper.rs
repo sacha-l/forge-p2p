@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
 use forge_ui::{DialRequest, ForgeUI, MeshEvent, UiHandle};
 use swarm_nl::core::{AppData, Core, NetworkEvent};
 use swarm_nl::PeerId;
+use tokio::process::Child;
 use tokio::sync::mpsc;
 
 use crate::api::{self, ApiState};
@@ -54,9 +55,12 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
 
     let mut rpc_child: Option<Child> = None;
     if opts.spawn_rpc_server {
-        let mut cmd =
+        let std_cmd =
             rpc_server_command(opts.llama_bin_dir.as_deref(), &opts.rpc_host, opts.rpc_port);
-        cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+        let mut cmd = tokio::process::Command::from(std_cmd);
+        cmd.stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true);
         let rpc_bin = rpc_server_binary(opts.llama_bin_dir.as_deref());
         println!(
             "Spawning {}: {} -H {} -p {}",
@@ -152,8 +156,8 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
     .await;
 
     if let Some(mut child) = rpc_child {
-        let _ = child.kill();
-        let _ = child.wait();
+        let _ = child.kill().await;
+        let _ = child.wait().await;
     }
 
     result
@@ -183,6 +187,7 @@ async fn wait_for_rpc_ready(host: &str, port: u16, child: &mut Child) -> Result<
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    let _ = child.kill().await;
     Err(anyhow!(
         "timed out waiting for ggml-rpc-server on {addr}; check bind host/port"
     ))
@@ -205,7 +210,7 @@ async fn join_topic(node: &mut Core, ui: &UiHandle) -> Result<()> {
     }
 }
 
-/// Flag the UI if the spawned RPC worker died.
+/// Flag the UI if the spawned RPC worker died; stop advertising it.
 async fn check_rpc_worker(child: &mut Option<Child>, session: &Shared, ui: &UiHandle) {
     let Some(c) = child.as_mut() else { return };
     if let Ok(Some(status)) = c.try_wait() {
@@ -213,7 +218,7 @@ async fn check_rpc_worker(child: &mut Option<Child>, session: &Shared, ui: &UiHa
         session.write().await.rpc_worker_up = Some(false);
         ui.push(MeshEvent::Custom {
             label: "RPC".to_string(),
-            detail: format!("ggml-rpc-server exited ({status})"),
+            detail: format!("ggml-rpc-server exited ({status}) — stopped announcing"),
         })
         .await;
     }

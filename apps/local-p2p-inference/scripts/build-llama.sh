@@ -35,6 +35,11 @@ esac
 
 echo "Building llama.cpp @ $(git -C "$SRC" describe --tags --always) (need >= $MIN_TAG)"
 
+# Prefer GCC: some environments default CXX to clang++, which then fails to
+# find -lstdc++ unless the GCC lib path is on the link line.
+export CC="${CC:-gcc}"
+export CXX="${CXX:-g++}"
+
 cmake -S "$SRC" -B "$SRC/build" -DGGML_RPC=ON -DGGML_NATIVE=OFF -DCMAKE_BUILD_TYPE=Release
 # Upstream binary is ggml-rpc-server (formerly rpc-server). llama-server backs
 # the interactive web UI (main --interactive); llama-cli backs one-shot runs.

@@ -8,12 +8,25 @@ total_steps = 5
 current_step = 5
 status = "complete"
 last_completed_step = 5
-last_updated = "2026-12-14T11:00:00Z"
+last_updated = "2026-12-25T21:30:00Z"
 
 [current_step]
-title = "forge-ui app panel + interactive llama-server session"
+title = "polish — demo lifecycle, local-only UX, README quickstart"
 attempt = 1
-files_modified = ["src/api.rs", "src/engine.rs", "src/session.rs", "src/main_role.rs", "src/helper.rs", "src/command.rs", "src/node.rs", "src/main.rs", "static/index.html", "static/app.js", "static/app.css", "scripts/demo.sh", "scripts/build-llama.sh", "README.md", "decisions.md"]
+files_modified = [
+  "src/command.rs",
+  "src/session.rs",
+  "src/engine.rs",
+  "src/helper.rs",
+  "static/index.html",
+  "static/app.js",
+  "static/app.css",
+  "scripts/demo.sh",
+  "scripts/setup.sh",
+  "scripts/build-llama.sh",
+  "README.md",
+  "decisions.md",
+]
 
 [blocker]
 step = 0
