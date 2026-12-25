@@ -38,6 +38,9 @@ pub struct EngineConfig {
 }
 
 /// Run the supervisor until `rx` closes. Kills llama-server on exit.
+///
+/// Also reaps a crashed `llama-server` (e.g. after a helper RPC abort) so it
+/// does not linger as a zombie while the UI already shows `engine: error`.
 pub async fn supervise(
     cfg: EngineConfig,
     state: Shared,
@@ -46,26 +49,59 @@ pub async fn supervise(
 ) {
     let http = reqwest::Client::new();
     let mut child: Option<Child> = None;
-    while let Some(cmd) = rx.recv().await {
-        match cmd {
-            EngineCmd::Start => {
-                if let Some(mut old) = child.take() {
-                    let _ = old.kill().await;
-                    let _ = old.wait().await;
+    let mut reap = tokio::time::interval(Duration::from_millis(500));
+    reap.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            cmd = rx.recv() => {
+                let Some(cmd) = cmd else { break };
+                match cmd {
+                    EngineCmd::Start => {
+                        if let Some(mut old) = child.take() {
+                            let _ = old.kill().await;
+                            let _ = old.wait().await;
+                        }
+                        match start(&cfg, &state, &ui, &http).await {
+                            Ok(c) => child = Some(c),
+                            Err(e) => {
+                                let message = format!("{e:#}");
+                                tracing::warn!(%message, "llama-server failed to start");
+                                state.write().await.engine = EngineStatus::Error {
+                                    message: message.clone(),
+                                };
+                                ui.push(MeshEvent::Custom {
+                                    label: "ENGINE".into(),
+                                    detail: format!("error: {message}"),
+                                })
+                                .await;
+                            }
+                        }
+                    }
                 }
-                match start(&cfg, &state, &ui, &http).await {
-                    Ok(c) => child = Some(c),
-                    Err(e) => {
-                        let message = format!("{e:#}");
-                        tracing::warn!(%message, "llama-server failed to start");
-                        state.write().await.engine = EngineStatus::Error {
-                            message: message.clone(),
-                        };
-                        ui.push(MeshEvent::Custom {
-                            label: "ENGINE".into(),
-                            detail: format!("error: {message}"),
-                        })
-                        .await;
+            }
+            _ = reap.tick(), if child.is_some() => {
+                if let Some(c) = child.as_mut() {
+                    match c.try_wait() {
+                        Ok(Some(status)) => {
+                            child = None;
+                            let mut s = state.write().await;
+                            if !matches!(s.engine, EngineStatus::Error { .. }) {
+                                s.engine = EngineStatus::Error {
+                                    message: format!("llama-server exited ({status})"),
+                                };
+                                drop(s);
+                                ui.push(MeshEvent::Custom {
+                                    label: "ENGINE".into(),
+                                    detail: format!("llama-server exited ({status})"),
+                                })
+                                .await;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            tracing::warn!(error = %e, "failed to poll llama-server");
+                            child = None;
+                        }
                     }
                 }
             }

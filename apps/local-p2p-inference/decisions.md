@@ -76,3 +76,8 @@
 
 - **Context**: Orphaned `ggml-rpc-server` after Ctrl-C / crash blocked the next demo on the RPC port.
 - **Decision**: `demo.sh` starts the helper under `setsid`, kills the process group on EXIT/INT/TERM, and frees demo-owned ports at start and teardown. `setup.sh` wraps build-llama + fetch-model for the 3-command quickstart.
+
+## Polish — reap crashed llama-server (no zombies)
+
+- **Context**: When a helper's RPC worker dies mid-session, llama.cpp aborts `llama-server`. The stderr reader already flipped `engine` to `error`, but the supervisor only `wait()`ed the child on the next `Start` or on shutdown, leaving a `<defunct>` zombie until then.
+- **Decision**: The engine supervisor periodically `try_wait()`s the running child and clears it (updating status if needed) so a helper dropout cannot leave a zombie while the UI shows the failure.

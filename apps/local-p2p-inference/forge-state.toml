@@ -8,11 +8,11 @@ total_steps = 5
 current_step = 5
 status = "complete"
 last_completed_step = 5
-last_updated = "2026-12-25T21:30:00Z"
+last_updated = "2026-12-25T22:15:00Z"
 
 [current_step]
-title = "polish — demo lifecycle, local-only UX, README quickstart"
-attempt = 1
+title = "polish — demo lifecycle, local-only UX, README quickstart + QA reap fix"
+attempt = 2
 files_modified = [
   "src/command.rs",
   "src/session.rs",
