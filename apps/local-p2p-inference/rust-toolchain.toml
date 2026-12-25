@@ -1,0 +1,5 @@
+# Locked deps (clap 4.6+, idna/icu/time) need a recent stable rustc.
+# MSRV for this lockfile is effectively ~1.88+; use current stable.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]

@@ -90,6 +90,17 @@ cargo clippy --all-targets -- -D warnings
 
 Integration test: two in-process SwarmNL nodes; main learns the helper RPC announce (no llama.cpp required).
 
+### 3-node real scenario (sync / gossip / TTL)
+
+After `./scripts/setup.sh`, run three independent processes (main + two helpers) and measure cold sync, late-join, rejoin, gossip relay, SIGKILL expiry, and generation latency:
+
+```bash
+./scripts/three-node-scenario.sh
+# → reports/3-node-p2p-test.md
+```
+
+Requires a recent stable Rust toolchain (see `rust-toolchain.toml`).
+
 ## Honest limits
 
 - **No speed-up** — layer split is mainly about fitting a bigger model.
