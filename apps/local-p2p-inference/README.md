@@ -33,21 +33,27 @@ One-shot CLI (no browser): `./scripts/demo.sh`
 
 From the end user’s point of view: one browser tab on the coordinator, helpers joining over SwarmNL gossip, then a real prompt on a pooled engine — including what happens when a machine drops out.
 
+Animated clips below are compact GIFs for inline viewing on GitHub; each step also links a higher-quality [MP4](./docs/recordings/). Still frames live under [`docs/screenshots/`](./docs/screenshots/).
+
 ### 1. Start alone (local-only)
 
 You start the main node with no helpers. The UI loads the model on this machine only and says so plainly — it never pretends a pooled run happened when `--rpc` was empty.
 
-![Solo local mode: coordinator running without helpers](./docs/screenshots/01-solo-local-mode.png)
+![Solo local mode: coordinator booting into local-only](./docs/recordings/01-solo-local-mode.gif)
+
+[Watch MP4](./docs/recordings/01-solo-local-mode.mp4) · [Still PNG](./docs/screenshots/01-solo-local-mode.png)
 
 **What you do:** launch the coordinator (`main --interactive`, or the interactive demo).  
-**What you see:** the local-only banner, a single machine in the pool (100% of weights here), and a one-node mesh.  
+**What you see:** boot → local-only banner, a single machine in the pool (100% of weights here), and a one-node mesh.  
 **Under the hood:** `llama-server` starts with an empty `--rpc` list; SwarmNL is listening on topic `p2p-inference` for helper announces.
 
 ### 2. Helpers join — pool changes, reload to use them
 
 A second machine (or the demo helper on localhost) comes online and announces its `ggml-rpc-server` endpoint. The coordinator learns it over gossip; the loaded engine is still local-only until you reload.
 
-![Peers discovered: helper RPC endpoint and Reload with 2 machines](./docs/screenshots/02-peers-discovered.png)
+![Peers discovered: helper joins and Reload with 2 machines appears](./docs/recordings/02-peers-discovered.gif)
+
+[Watch MP4](./docs/recordings/02-peers-discovered.mp4) · [Still PNG](./docs/screenshots/02-peers-discovered.png)
 
 **What you do:** start a helper (`helper --spawn-rpc-server`, or let `demo.sh` do it) and dial/connect so gossip flows.  
 **What you see:** “1 helper announcing…”, the helper listed with its RPC endpoint (`host:port`), a **new: reload to use** tag, and **Reload with 2 machines**.  
@@ -57,7 +63,9 @@ A second machine (or the demo helper on localhost) comes online and announces it
 
 You reload so layers are placed across coordinator + helper(s), then type a prompt. Tokens stream in the panel; the receipt lists which RPC helpers actually ran.
 
-![Distributed generation: streamed answer and receipt with 2 machines](./docs/screenshots/03-distributed-generation.png)
+![Distributed generation: reload, prompt, streamed answer and receipt](./docs/recordings/03-distributed-generation.gif)
+
+[Watch MP4](./docs/recordings/03-distributed-generation.mp4) · [Still PNG](./docs/screenshots/03-distributed-generation.png)
 
 **What you do:** click **Reload with N machines**, wait until Ready, enter a prompt, run on the pool.  
 **What you see:** streamed response, receipt with model name, machine count, tok/s, and **Helpers used** (`127.0.0.1:50152` in the demo), plus “No cloud API called…”.  
@@ -67,11 +75,58 @@ You reload so layers are placed across coordinator + helper(s), then type a prom
 
 If a helper stops abruptly, its announce TTL (~15s) expires. The UI keeps the old RPC list in the loaded engine, marks the helper **lost (in use)**, and asks you to reload when the pool is healthy again.
 
-![Node dropout: missing_endpoints warning and Reload with 1 machine](./docs/screenshots/04-node-dropout-recovery.png)
+![Node dropout: missing_endpoints warning and confirm-before-reload](./docs/recordings/04-node-dropout-recovery.gif)
+
+[Watch MP4](./docs/recordings/04-node-dropout-recovery.mp4) · [Still PNG](./docs/screenshots/04-node-dropout-recovery.png)
 
 **What you do:** (or observe) a helper exit; wait for announce expiry; decide whether to reload local-only or bring a replacement back first.  
 **What you see:** **Helper(s) lost from the pool** with the expected endpoint called out, **lost (in use)** on that machine, and **Reload with 1 machine** (confirm if that means local-only).  
 **Under the hood:** staleness is announce-based (`STALE_AFTER` = 15s), not an instant TCP disconnect of the RPC worker; `missing_endpoints` in `/api/inference/status` drives the banner so the next prompt is not a silent failure.
+
+---
+
+## Where Your Prompt Goes
+
+A prompt never leaves your machines for a cloud API. Here is the exact path, end to end:
+
+1. **Browser → local coordinator.** Your tab talks only to the forge-ui HTTP server on `main` (localhost, e.g. `:8081`). The generate call is a local `POST /api/inference/generate` that streams tokens back as SSE.
+2. **Local `llama-server` tokenizes and runs its layers.** The coordinator’s managed `llama-server` holds the tokenizer, the first/last parts of the graph that stay local, and assembles the final answer.
+3. **Activations cross the LAN over llama.cpp RPC.** Intermediate layer activations travel to helper `ggml-rpc-server` processes (and back) so the forward pass can finish on machines that hold those layers. This is the only place prompt-derived tensors leave the coordinator — still on your LAN or private overlay, never a third-party host.
+4. **SwarmNL gossip stays out of the data path.** Topic `p2p-inference` carries **only** peer discovery and heartbeat announces (`host:port`, free RAM hints). It does **not** carry your prompt text, model weights, or generated tokens.
+5. **Tokens stream straight back to the browser.** SSE from the local app → your tab. Zero third-party cloud APIs, zero external telemetry.
+
+```mermaid
+flowchart TB
+  Browser["Browser tab<br/>localhost UI"]
+  MainApp["local-p2p-inference main<br/>forge-ui HTTP + SSE"]
+  Llama["llama-server<br/>tokenize + local layers"]
+  Rpc["ggml-rpc-server on helpers<br/>remote layers via llama.cpp RPC"]
+  Gossip["SwarmNL gossip<br/>topic p2p-inference"]
+
+  Browser -->|"prompt / tokens (SSE)"| MainApp
+  MainApp --> Llama
+  Llama <-->|"activations only<br/>(trusted LAN / overlay)"| Rpc
+  MainApp -.->|"announces & discovery only<br/>no prompts / weights / tokens"| Gossip
+  Gossip -.-> MainApp
+```
+
+---
+
+## Why This Puts Model Access in Your Control — and What More It Unlocks
+
+### Why it puts access in your control
+
+- **You own the weights and the runtime** — any open GGUF you choose (quantized or fine-tuned), loaded by llama.cpp you run.
+- **No vendor can silently swap models, throttle rate limits, change terms, log prompts, or pull the plug** on the service under you.
+- **It works completely offline** on your own network once the model file is present — no account, no API key, no phone-home for generation.
+
+### What more it unlocks
+
+- **Private & sensitive workflows.** Run prompts over personal finances, health notes, legal docs, or proprietary codebases without shipping that text to a cloud provider.
+- **Bigger, smarter models on hardware you already own.** Pool RAM across a laptop + an old Linux desktop or mini-PC to run models that will not fit on any single device — without a $5k workstation or per-token API bills.
+- **Always-on local agents & automation.** Power local coding assistants, private RAG over your files, and background agent loops with zero marginal token cost and no cloud rate-limit ceilings.
+- **Offline & censorship-resistant access.** Keep working on planes, spotty connections, or during cloud outages without relying on external uptime or gatekeepers.
+- **Composable trusted pools.** Scale from a personal two-machine setup to a household, lab, or small team sharing spare compute over a private LAN or Tailscale/WireGuard mesh.
 
 ---
 
@@ -187,4 +242,4 @@ flowchart LR
 
 | In git | Not in git |
 |--------|------------|
-| Rust app, scripts, README, `static/`, `docs/screenshots/` | `.cache/llama.cpp`, `.cache/models/` |
+| Rust app, scripts, README, `static/`, `docs/screenshots/`, `docs/recordings/` | `.cache/llama.cpp`, `.cache/models/` |
