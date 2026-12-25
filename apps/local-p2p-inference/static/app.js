@@ -114,8 +114,24 @@
 
     renderStepper(s);
     renderEngineError(s);
+    renderPoolWarnings(s);
     renderMachines(s);
     renderWorkspace(s);
+  }
+
+  function renderPoolWarnings(s) {
+    const localOnly = !!s.local_only;
+    $("local-only-banner").hidden = !localOnly;
+
+    const missing = s.missing_endpoints || [];
+    const lost = !localOnly && missing.length > 0;
+    $("helper-lost-banner").hidden = !lost;
+    if (lost) {
+      $("helper-lost-msg").textContent =
+        `The loaded model still expects ${missing.join(", ")}, but those helpers ` +
+        "stopped announcing. The next prompt may fail. Reload once replacements " +
+        "are live, or continue only if you know the RPC workers are still up.";
+    }
   }
 
   function renderStepper(s) {
@@ -269,7 +285,13 @@
     }
 
     let hint = "";
-    if (s.pool_changed) {
+    if (s.local_only) {
+      hint =
+        "Model loaded without --rpc. This is local-only — not a pooled run. Find helpers, then reload.";
+    } else if ((s.missing_endpoints || []).length > 0) {
+      hint =
+        "One or more helpers used at load time are no longer announcing. Reload when the pool is healthy again.";
+    } else if (s.pool_changed) {
       hint =
         "The pool changed since the model was loaded. llama.cpp fixes its machines at load time, so reloading is needed to use the new set.";
     } else if (s.machines.length === 1) {
@@ -297,6 +319,12 @@
   }
 
   async function restartEngine() {
+    if (status && status.live_helpers === 0) {
+      const ok = window.confirm(
+        "No helpers are announcing right now. Reloading will run the model on this machine only (not a pooled split). Continue?"
+      );
+      if (!ok) return;
+    }
     try {
       const res = await fetch("/api/inference/restart", { method: "POST" });
       if (!res.ok) $("machines-hint").textContent = await res.text();
@@ -429,19 +457,22 @@
     receipt.hidden = !r && !entry.stopped;
     receipt.replaceChildren();
     if (r) {
+      const localOnly = !r.rpc || r.rpc.length === 0;
       const rows = [
         ["Model", r.model || "—"],
-        ["Machines", `${r.machines} (this + ${r.rpc.length})`],
+        ["Machines", localOnly ? "1 (this machine only)" : `${r.machines} (this + ${r.rpc.length})`],
         ["Tokens", r.prompt_tokens != null ? `${r.tokens} out · ${r.prompt_tokens} in` : `${r.tokens}`],
         ["Time", `${(r.elapsed_ms / 1000).toFixed(1)}s · ${r.tokens_per_sec.toFixed(1)} tok/s`],
-        ["Helpers used", r.rpc.length ? r.rpc.join(", ") : "none (local only)"],
+        ["Helpers used", localOnly ? "none — local only" : r.rpc.join(", ")],
       ];
       for (const [k, v] of rows) receipt.append(el("div", {}, el("dt", {}, k), el("dd", {}, v)));
       receipt.append(
         el(
           "div",
-          { class: "wide" },
-          "No cloud API called. Computed only by the machines listed, over your local network."
+          { class: "wide" + (localOnly ? " warn" : "") },
+          localOnly
+            ? "Local-only run: no helper RPC endpoints were in the loaded model. Not a pooled split."
+            : "No cloud API called. Computed only by the machines listed, over your local network."
         )
       );
     } else if (entry.stopped) {
