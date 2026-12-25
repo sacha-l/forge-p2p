@@ -1,6 +1,20 @@
 # local-p2p-inference
 
-Run one GGUF across a few machines you own on a trusted LAN. SwarmNL finds helpers; llama.cpp RPC does the split. Prompts never hit a cloud API.
+Combine spare computers you already own at home — like your laptop and an older desktop — to run a private AI assistant together. No cloud subscription, and your questions never leave for a third-party server.
+
+## In Plain English: What This Does
+
+- Most people have an older laptop or desktop sitting around. On its own, a single everyday computer often doesn't have enough memory (RAM) to run a really capable local AI model.
+- This app lets your home computers team up over your own Wi-Fi and split the AI model across their combined memory — like pooling two backpacks to carry something too heavy for one. (A model here is typically a single-file local AI model, a `.gguf` file.)
+- You open one normal browser tab, type your questions, and get answers privately on your own hardware with zero monthly API bills.
+
+## Why This Is Exciting Research
+
+Today, running strong AI models is split into two extremes: **renting a cloud API** (where a vendor controls the model, logs prompts, sets rate limits, and can change or shut it down) or **buying expensive single-machine hardware** ($5,000+ workstations).
+
+This project explores a **third path: peer-to-peer distributed AI on everyday consumer hardware**. Machines discover each other automatically without a central server (using SwarmNL gossip), share memory to run models larger than any single device can hold (via `llama.cpp` RPC layer splitting), and handle machines joining or dropping cleanly.
+
+It is an early working prototype testing how far we can push **user-owned, sovereign, local-first AI** using compute people already own — and documenting the real engineering limits (network latency, unauthenticated LAN RPC, announce-based expiry) honestly along the way.
 
 Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — working P2P apps on [SwarmNL](https://github.com/algorealmInc/SwarmNL).
 
