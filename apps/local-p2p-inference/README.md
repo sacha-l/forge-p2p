@@ -8,6 +8,13 @@ Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — working P2P apps on
 >
 > **Trust note:** llama.cpp RPC has **no authentication and no encryption**. Use **localhost or a trusted LAN only**. Never expose `ggml-rpc-server` to the public internet.
 
+> [!IMPORTANT]
+> **Where your prompt goes.** Browser → local coordinator (`main` on localhost) → local `llama-server` (tokenization + local layers) → helper `ggml-rpc-server` nodes on your LAN/overlay (**layer activations only**) → tokens streamed back over local SSE. SwarmNL gossip carries **only** peer discovery and heartbeats — never prompts, weights, or tokens — and **no cloud API is ever called**.
+>
+> **Why it puts model access in your control — and what more it unlocks.** You own the weights and runtime: no vendor rate limits, silent model swaps, prompt logging, or kill-switch, and it runs offline. That lets you run sensitive personal or proprietary data privately, pool spare household machines to fit bigger models without buying a workstation or paying per token, power always-on local agents and private RAG with zero marginal cost, stay resilient during cloud outages, and grow into a trusted household or small-team compute pool over LAN or Tailscale/WireGuard.
+>
+> Full walkthrough with recordings, diagrams, and honest tradeoffs: [User Journey](#user-journey) · [Where Your Prompt Goes](#where-your-prompt-goes) · [Why This Puts Model Access in Your Control](#why-this-puts-model-access-in-your-control--and-what-more-it-unlocks) · [Advantages vs. Tradeoffs](#why-p2p--reusing-compute-advantages-vs-current-tradeoffs)
+
 ## Quickstart (3 commands)
 
 ```bash
