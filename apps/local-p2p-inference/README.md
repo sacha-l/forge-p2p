@@ -20,6 +20,8 @@ Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — working P2P apps on
 
 > **Branch note:** Use **`dev/local-p2p-inference`** (or a PR branch based on it). Repo **`main` is templates-only** — it does not contain this app.
 >
+> **Next stage:** mesh infra, split CLI, and per-feature docs — see [`docs/infra-plan.md`](docs/infra-plan.md). Steps 1–5 (working demo) are done; implementation of the plan has not started.
+>
 > **Trust note:** llama.cpp RPC has **no authentication and no encryption**. Use **localhost or a trusted LAN only**. Never expose `ggml-rpc-server` to the public internet.
 
 > [!IMPORTANT]

@@ -4,23 +4,19 @@ branch = "dev/local-p2p-inference"
 created = "2026-12-14T07:54:00Z"
 
 [progress]
-total_steps = 5
-current_step = 5
-status = "complete"
+total_steps = 14
+current_step = 6
+status = "in-progress"
 last_completed_step = 5
-last_updated = "2026-12-25T22:55:00Z"
+last_updated = "2026-12-27T21:50:00Z"
 
 [current_step]
-title = "3-node real scenario report — syncing, gossiping, expiry"
+title = "Shared script lib + preflight CLI"
 attempt = 1
 files_modified = [
-  "scripts/three-node-scenario.sh",
-  "reports/3-node-p2p-test.md",
-  "reports/3-node-p2p-test.metrics.json",
-  "rust-toolchain.toml",
-  "README.md",
-  "decisions.md",
-  ".gitignore",
+  "docs/infra-plan.md",
+  "plan.toml",
+  "forge-state.toml",
 ]
 
 [blocker]

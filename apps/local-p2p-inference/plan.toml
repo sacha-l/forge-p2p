@@ -83,3 +83,106 @@ apis = ["ForgeUI::with_routes", "MeshEvent::Custom", "NetworkEvent::ConnectionCl
 test_criteria = "Unit tests for server argv, split-line parser, pool-change detection; manual two-process run reaches Ready and streams a completion."
 test_command = "cargo test"
 validation = ["cargo check", "cargo clippy", "cargo test"]
+
+# --- Next stage: mesh infra, CLI, docs (see docs/infra-plan.md) ---
+# Steps 1–5 above are complete. Do not reimplement helper/main/engine.
+
+[[steps]]
+number = 6
+title = "Shared script lib + preflight CLI"
+description = """
+Extract scripts/lib.sh (cache paths, need_bin, free_port) and point demo/setup/three-node at it with no behaviour change. Move clap types to src/cli.rs. Add `preflight` that checks llama.cpp binaries, model file, and ports. Start docs/cli.md from --help."""
+files = ["scripts/lib.sh", "scripts/demo.sh", "scripts/setup.sh", "scripts/three-node-scenario.sh", "src/cli.rs", "src/main.rs", "docs/cli.md"]
+apis = []
+test_criteria = "Existing demo scripts still launch; preflight exits non-zero with a clear message if the model is missing; cargo test passes."
+test_command = "cargo test && ./target/debug/local-p2p-inference preflight --help"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 7
+title = "Model catalog + hashed fetch"
+description = """
+models.lock with sha256. CLI `models list` and `models fetch <id>`. fetch-model.sh uses the same hash check. docs/models.md."""
+files = ["models.lock", "src/models.rs", "scripts/fetch-model.sh", "docs/models.md", "docs/cli.md"]
+apis = []
+test_criteria = "fetch refuses a wrong hash; tiny id still lands at .cache/models/tiny.gguf."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 8
+title = "Expose split knobs"
+description = """
+Add --ngl and --split never|always (auto comes in step 9). --split never means local-only. docs/split.md. Do not change default demo behaviour yet."""
+files = ["src/command.rs", "src/cli.rs", "src/main_role.rs", "docs/split.md", "docs/cli.md"]
+apis = []
+test_criteria = "Unit tests: --split never builds argv without --rpc; default still passes -ngl 99 when helpers are present."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 9
+title = "Fit check + --split auto"
+description = """
+Default --split auto: local-only when the model fits this machine; otherwise wait for helpers. UI states which path ran. Document the 3-node tiny numbers (split slower when the model fits)."""
+files = ["src/fit.rs", "src/main_role.rs", "src/session.rs", "docs/split.md"]
+apis = []
+test_criteria = "Unit tests for the fit predicate; tiny model under auto does not require helpers."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 10
+title = "join helper / join main"
+description = """
+join wrappers resolve bin dir, model id, ports, then call existing helper::run / main_role::run. docs/join.md. Keep helper/main subcommands."""
+files = ["src/cli.rs", "src/join.rs", "docs/join.md", "docs/cli.md", "README.md"]
+apis = []
+test_criteria = "join --help works; localhost join helper + join main reach Ready like demo.sh."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 11
+title = "RPC bind vs announce host"
+description = """
+--rpc-bind default 127.0.0.1; --rpc-host remains the advertised dial address. docs/security.md started (bind, CVE, no auth yet)."""
+files = ["src/command.rs", "src/helper.rs", "src/cli.rs", "docs/security.md", "docs/cli.md"]
+apis = []
+test_criteria = "rpc_server_command uses --rpc-bind; default is localhost."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 12
+title = "Tunnel + peer allowlist"
+description = """
+Carry RPC only through an authenticated path (SwarmNL stream if the survey proves it; otherwise documented WireGuard/SSH forward). Allowlist PeerIds. Port scan on default join. Finish docs/security.md. Do not invent a new crypto protocol."""
+files = ["src/tunnel.rs", "src/allowlist.rs", "docs/security.md"]
+apis = ["Core", "NetworkEvent"]
+test_criteria = "Unknown peer cannot use RPC; allowed helper still splits; scan finds no naked RPC on default join."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 13
+title = "Coordinator offline"
+description = """
+If main disappears, helpers report coordinator offline and do not offer generation. docs/join.md."""
+files = ["src/helper.rs", "src/session.rs", "docs/join.md"]
+apis = ["NetworkEvent::ConnectionClosed"]
+test_criteria = "Kill main; helper status shows coordinator offline; no hang."
+test_command = "cargo test"
+validation = ["cargo check", "cargo clippy", "cargo test"]
+
+[[steps]]
+number = 14
+title = "Real split proof"
+description = """
+Needs XPS RAM/GPU. Bench a model that does not fit the Mac alone vs local fail/swap. Ethernet vs Wi-Fi. reports/ + docs/bench.md. Tiny stays the do-not-split example."""
+files = ["docs/bench.md", "reports/"]
+apis = []
+test_criteria = "Report with TTFT, tok/s, RAM for local vs split on real LAN or a documented skip if hardware is unavailable."
+test_command = "test -f reports/3-node-p2p-test.md"
+validation = []
+

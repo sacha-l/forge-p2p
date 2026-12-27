@@ -1,5 +1,13 @@
 # local-p2p-inference — design decisions
 
+## Next stage — plan only (2026-12-27)
+
+- **Decision**: Improve this app’s infra (CLI, split policy, security floor, docs). Do not start Circle or rewrite helper/main/engine.
+- **Why**: The 3-node report already shows split works and is slower on tiny.gguf. The gap is usability, honest `--split auto`, and RPC exposure — not a second codebase.
+- **Reuse**: `join` / `preflight` / `models` call existing run paths. Scripts share `lib.sh`.
+- **Plan**: [`docs/infra-plan.md`](docs/infra-plan.md).
+
+
 ## Step 1 — Gossip for helper announcements (not SwarmNL RPC)
 
 - **Context**: Helpers must advertise `host:port` for llama.cpp's `rpc-server` to the main node.
