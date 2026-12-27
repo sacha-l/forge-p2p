@@ -88,6 +88,32 @@
           <p id="helper-lost-msg"></p>
         </section>
 
+        <section class="card" id="auth-card" hidden>
+          <h2>Notes pool password</h2>
+          <p class="hint">This coordinator requires a token for prompts and notes. Enter the <code>--ui-password</code> printed at startup.</p>
+          <div class="controls">
+            <label class="num">
+              Password
+              <input type="password" id="ui-password" autocomplete="current-password" />
+            </label>
+            <button type="button" class="primary" id="auth-btn">Unlock</button>
+          </div>
+        </section>
+
+        <section class="card" id="notes-card" hidden>
+          <div class="card-head">
+            <h2>Household notes</h2>
+            <span class="pill" id="notes-count">0 notes</span>
+            <button type="button" class="ghost" id="notes-ingest-btn">Rescan folder</button>
+          </div>
+          <p class="hint" id="notes-hint">Matching notes are retrieved into the prompt. Weights are not updated.</p>
+          <ul class="notes-list" id="notes-list"></ul>
+          <div id="notes-hits" hidden>
+            <h3 class="notes-sub">Used for the last question</h3>
+            <ul class="notes-list" id="notes-hits-list"></ul>
+          </div>
+        </section>
+
         <section class="card" id="machines-card">
           <div class="card-head">
             <h2>Pooled machines</h2>

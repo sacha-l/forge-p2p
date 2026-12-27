@@ -1,30 +1,30 @@
 [app]
 name = "local-p2p-inference"
-branch = "dev/local-p2p-inference"
+branch = "cursor/notes-pool-mesh-e2bd"
 created = "2026-12-14T07:54:00Z"
 
 [progress]
-total_steps = 14
-current_step = 14
+total_steps = 6
+current_step = 6
 status = "complete"
-last_completed_step = 14
-last_updated = "2026-12-27T22:20:00Z"
+last_completed_step = 6
+last_updated = "2026-12-27T22:55:00Z"
 
 [current_step]
-title = "Real split proof"
+title = "Household notes pool demo"
 attempt = 1
 files_modified = [
-  "docs/bench.md",
-  "docs/cli.md",
-  "docs/split.md",
-  "docs/models.md",
-  "docs/security.md",
-  "docs/join.md",
+  "src/notes.rs",
+  "src/api.rs",
+  "src/cli.rs",
+  "src/main_role.rs",
+  "scripts/notes-demo.sh",
+  "docs/notes-pool.md",
 ]
 
 [blocker]
 step = 0
-description = "Step 14 household XPS/Mac too-large-model bench skipped: this environment has no such hardware. See docs/bench.md."
+description = ""
 is_library_issue = false
 
 [validation]

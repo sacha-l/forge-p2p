@@ -3,14 +3,20 @@
 //! - `GET  /api/inference/status`   — role-specific snapshot for the app panel
 //! - `POST /api/inference/generate` — stream a completion from the pool (SSE)
 //! - `POST /api/inference/restart`  — reload llama-server with the live helpers
+//! - `GET  /api/notes`              — indexed household notes
+//! - `POST /api/notes/search`       — keyword search
+//! - `POST /api/notes/ingest`       — re-scan `--notes-dir`
+//! - `POST /api/notes/sync`         — accept OCR records from another device
 
 use std::convert::Infallible;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::{
-    extract::State,
-    http::StatusCode,
+    extract::{Request, State},
+    http::{header, StatusCode},
+    middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
@@ -22,16 +28,20 @@ use forge_ui::{MeshEvent, UiHandle};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, OnceCell};
+use tokio::sync::{mpsc, OnceCell, RwLock};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::engine::EngineCmd;
+use crate::notes::{
+    augment_prompt, extractive_answer, retrieve_block, token_ok, NoteHit, NoteRecord, NotesIndex,
+};
 use crate::session::{EngineStatus, Shared};
 
 /// Longest prompt accepted from the panel (characters).
 const MAX_PROMPT_CHARS: usize = 32_000;
 
 /// State behind the app routes.
+#[derive(Clone)]
 pub struct ApiState {
     pub session: Shared,
     /// `None` on helpers and on one-shot main.
@@ -41,6 +51,15 @@ pub struct ApiState {
     /// Set once forge-ui has started, so handlers can log to the event feed.
     pub ui: OnceCell<UiHandle>,
     pub http: reqwest::Client,
+    /// Household notes index (`None` on helpers).
+    pub notes: Option<Arc<RwLock<NotesIndex>>>,
+    pub notes_dir: Option<PathBuf>,
+    pub notes_device: String,
+    pub notes_index_path: Option<PathBuf>,
+    pub notes_demo: bool,
+    /// When set, `/api/inference/*` and `/api/notes/*` require this token.
+    pub ui_password: Option<String>,
+    pub last_hits: Arc<RwLock<Vec<NoteHit>>>,
 }
 
 impl ApiState {
@@ -55,7 +74,33 @@ impl ApiState {
             engine_port,
             ui: OnceCell::new(),
             http: reqwest::Client::new(),
+            notes: None,
+            notes_dir: None,
+            notes_device: "coordinator".into(),
+            notes_index_path: None,
+            notes_demo: false,
+            ui_password: None,
+            last_hits: Arc::new(RwLock::new(Vec::new())),
         })
+    }
+
+    pub fn with_notes(
+        mut self: Arc<Self>,
+        index: NotesIndex,
+        notes_dir: Option<PathBuf>,
+        device: String,
+        index_path: PathBuf,
+        notes_demo: bool,
+        ui_password: Option<String>,
+    ) -> Arc<Self> {
+        let state = Arc::make_mut(&mut self);
+        state.notes = Some(Arc::new(RwLock::new(index)));
+        state.notes_dir = notes_dir;
+        state.notes_device = device;
+        state.notes_index_path = Some(index_path);
+        state.notes_demo = notes_demo;
+        state.ui_password = ui_password;
+        self
     }
 
     async fn push(&self, label: &str, detail: String) {
@@ -75,11 +120,68 @@ pub fn router(state: Arc<ApiState>) -> Router {
         .route("/api/inference/status", get(status_handler))
         .route("/api/inference/generate", post(generate_handler))
         .route("/api/inference/restart", post(restart_handler))
+        .route("/api/notes", get(notes_list_handler))
+        .route("/api/notes/search", post(notes_search_handler))
+        .route("/api/notes/ingest", post(notes_ingest_handler))
+        .route("/api/notes/sync", post(notes_sync_handler))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_ui_token,
+        ))
         .with_state(state)
 }
 
+async fn require_ui_token(
+    State(state): State<Arc<ApiState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let Some(expected) = state.ui_password.as_deref() else {
+        return next.run(req).await;
+    };
+    let auth = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    let tok = req
+        .headers()
+        .get("x-notes-token")
+        .and_then(|v| v.to_str().ok());
+    let query_tok = req.uri().query().and_then(|q| {
+        q.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == "token").then_some(v)
+        })
+    });
+    if token_ok(expected, auth, tok.or(query_tok)) {
+        next.run(req).await
+    } else {
+        (StatusCode::UNAUTHORIZED, "notes token required").into_response()
+    }
+}
+
 async fn status_handler(State(state): State<Arc<ApiState>>) -> Json<Value> {
-    Json(state.session.read().await.snapshot())
+    let mut snap = state.session.read().await.snapshot();
+    if let Some(obj) = snap.as_object_mut() {
+        let count = match &state.notes {
+            Some(idx) => idx.read().await.notes.len(),
+            None => 0,
+        };
+        obj.insert("notes_count".into(), json!(count));
+        obj.insert("notes_demo".into(), json!(state.notes_demo));
+        obj.insert("notes_auth".into(), json!(state.ui_password.is_some()));
+        let hits = state.last_hits.read().await.clone();
+        obj.insert("notes_hits".into(), json!(hits));
+        if state.notes_demo {
+            obj.insert("interactive".into(), json!(true));
+            // Extractive-only demo has no llama-server; treat the panel as ready.
+            if state.engine_tx.is_none() {
+                obj.insert("engine".into(), json!({ "state": "ready" }));
+                obj.insert("model".into(), json!("notes-demo"));
+            }
+        }
+    }
+    Json(snap)
 }
 
 async fn restart_handler(State(state): State<Arc<ApiState>>) -> Response {
@@ -121,6 +223,21 @@ async fn generate_handler(
     if prompt.chars().count() > MAX_PROMPT_CHARS {
         return (StatusCode::PAYLOAD_TOO_LARGE, "prompt is too long").into_response();
     }
+
+    let (block, hits) = if let Some(idx) = &state.notes {
+        retrieve_block(&*idx.read().await, &prompt, 1600)
+    } else {
+        (String::new(), Vec::new())
+    };
+    *state.last_hits.write().await = hits.clone();
+    let augmented = augment_prompt(&prompt, &block);
+
+    let engine_ready = state.session.read().await.engine == EngineStatus::Ready;
+    // Extractive path when llama-server is not managed or not loaded yet.
+    if state.notes_demo && (state.engine_tx.is_none() || !engine_ready) {
+        return notes_demo_sse(&state, &hits).await;
+    }
+
     let (rpc, model) = {
         let s = state.session.read().await;
         if s.engine != EngineStatus::Ready {
@@ -143,7 +260,7 @@ async fn generate_handler(
     {
         messages.push(json!({ "role": "system", "content": system }));
     }
-    messages.push(json!({ "role": "user", "content": prompt }));
+    messages.push(json!({ "role": "user", "content": augmented }));
     let body = json!({
         "messages": messages,
         "stream": true,
@@ -248,6 +365,7 @@ async fn generate_handler(
         let tps = t["predicted_per_second"]
             .as_f64()
             .unwrap_or_else(|| predicted as f64 / (elapsed_ms.max(1) as f64 / 1000.0));
+        let hits = api.last_hits.read().await.clone();
         let done = json!({
             "tokens": predicted,
             "prompt_tokens": t["prompt_n"].as_u64(),
@@ -256,6 +374,11 @@ async fn generate_handler(
             "rpc": rpc,
             "machines": machines,
             "model": model,
+            "notes": hits.iter().map(|h| json!({
+                "device": h.record.device,
+                "title": h.record.title,
+                "score": h.score,
+            })).collect::<Vec<_>>(),
         });
         let _ = tx
             .send(Event::default().event("done").data(done.to_string()))
@@ -273,4 +396,249 @@ async fn generate_handler(
     Sse::new(ReceiverStream::new(rx).map(Ok::<_, Infallible>))
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+async fn notes_demo_sse(state: &Arc<ApiState>, hits: &[NoteHit]) -> Response {
+    let answer = extractive_answer(hits);
+    let (tx, rx) = mpsc::channel::<Event>(8);
+    let cited: Vec<Value> = hits
+        .iter()
+        .map(|h| {
+            json!({
+                "device": h.record.device,
+                "title": h.record.title,
+                "score": h.score,
+            })
+        })
+        .collect();
+    tokio::spawn(async move {
+        let _ = tx
+            .send(
+                Event::default()
+                    .event("token")
+                    .data(json!({ "t": answer }).to_string()),
+            )
+            .await;
+        let done = json!({
+            "tokens": 1,
+            "elapsed_ms": 0,
+            "tokens_per_sec": 0.0,
+            "rpc": [],
+            "machines": 1,
+            "model": "notes-demo",
+            "notes": cited,
+            "extractive": true,
+        });
+        let _ = tx
+            .send(Event::default().event("done").data(done.to_string()))
+            .await;
+    });
+    state.session.write().await.runs += 1;
+    Sse::new(ReceiverStream::new(rx).map(Ok::<_, Infallible>))
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+async fn notes_list_handler(State(state): State<Arc<ApiState>>) -> Response {
+    let Some(idx) = &state.notes else {
+        return Json(json!({ "notes": [] })).into_response();
+    };
+    Json(json!({ "notes": idx.read().await.list() })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchReq {
+    query: String,
+}
+
+async fn notes_search_handler(
+    State(state): State<Arc<ApiState>>,
+    Json(req): Json<SearchReq>,
+) -> Response {
+    let Some(idx) = &state.notes else {
+        return Json(json!({ "hits": [] })).into_response();
+    };
+    let hits = idx.read().await.search(&req.query, 8);
+    Json(json!({ "hits": hits })).into_response()
+}
+
+async fn notes_ingest_handler(State(state): State<Arc<ApiState>>) -> Response {
+    match persist_ingest(&state).await {
+        Ok(n) => Json(json!({ "ingested": n })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncReq {
+    device: String,
+    records: Vec<NoteRecord>,
+}
+
+async fn notes_sync_handler(
+    State(state): State<Arc<ApiState>>,
+    Json(req): Json<SyncReq>,
+) -> Response {
+    let Some(idx) = &state.notes else {
+        return (StatusCode::CONFLICT, "notes pool is not enabled").into_response();
+    };
+    let mut guard = idx.write().await;
+    let mut n = 0;
+    for mut rec in req.records {
+        if rec.device.is_empty() {
+            rec.device = req.device.clone();
+        }
+        if rec.id.is_empty() {
+            rec.id = format!("{}:{}", rec.device, rec.source);
+        }
+        guard.upsert(rec);
+        n += 1;
+    }
+    if let Some(path) = &state.notes_index_path {
+        if let Err(e) = guard.save(path) {
+            return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response();
+        }
+    }
+    Json(json!({ "synced": n, "device": req.device })).into_response()
+}
+
+/// Re-scan `--notes-dir` into the live index and persist.
+pub async fn persist_ingest(state: &ApiState) -> anyhow::Result<usize> {
+    let Some(idx) = &state.notes else {
+        return Ok(0);
+    };
+    let Some(dir) = &state.notes_dir else {
+        return Ok(0);
+    };
+    let mut guard = idx.write().await;
+    let n = crate::notes::ingest_household(&mut guard, dir, &state.notes_device)?;
+    if let Some(path) = &state.notes_index_path {
+        guard.save(path)?;
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notes::{ingest_household, fixture_notes_dir, NotesIndex};
+    use crate::session::SessionState;
+    use crate::split::SplitMode;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    fn demo_state(password: Option<String>) -> Arc<ApiState> {
+        let session = SessionState::new_main(
+            PathBuf::from("notes-demo"),
+            0,
+            true,
+            SplitMode::Never,
+            false,
+        );
+        let mut index = NotesIndex::default();
+        let fixtures = fixture_notes_dir();
+        if fixtures.is_dir() {
+            ingest_household(&mut index, &fixtures, "coordinator").unwrap();
+        }
+        ApiState::new(session, None, 0).with_notes(
+            index,
+            Some(fixtures),
+            "coordinator".into(),
+            std::env::temp_dir().join(format!("notes-api-{}.json", std::process::id())),
+            true,
+            password,
+        )
+    }
+
+    #[tokio::test]
+    async fn generate_without_password_is_rejected_when_auth_on() {
+        let app = router(demo_state(Some("secret".into())));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/inference/generate")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"prompt":"tomatoes"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn generate_with_token_answers_from_laptop_b() {
+        let app = router(demo_state(Some("secret".into())));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/inference/generate")
+                    .header("content-type", "application/json")
+                    .header("x-notes-token", "secret")
+                    .body(Body::from(
+                        r#"{"prompt":"When were the tomatoes planted?"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("12 April") && text.contains("laptop-b"),
+            "extractive answer should cite the laptop-b garden note: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn sync_from_device_b_becomes_searchable() {
+        let state = demo_state(None);
+        let app = router(state.clone());
+        let body = serde_json::json!({
+            "device": "laptop-b",
+            "records": [{
+                "id": "laptop-b:extra.txt",
+                "device": "laptop-b",
+                "title": "extra",
+                "source": "extra.txt",
+                "text": "The shed code is 4419.",
+                "ingested_unix": 3
+            }]
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/notes/sync")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let search = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/notes/search")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"query":"shed code"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(search.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("4419"), "{text}");
+    }
 }

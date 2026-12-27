@@ -11,6 +11,7 @@ pub mod join;
 pub mod main_role;
 pub mod models;
 pub mod node;
+pub mod notes;
 pub mod paths;
 pub mod preflight;
 pub mod protocol;

@@ -22,7 +22,7 @@ Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — working P2P apps on
 >
 > **Infra:** mesh CLI, split policy, and security floor are on this branch — see [`docs/infra-plan.md`](docs/infra-plan.md), [`docs/cli.md`](docs/cli.md), [`docs/split.md`](docs/split.md).
 >
-> **Next idea:** household notes pool (retrieve scattered notes into context, then optional weight updates later) — [`docs/notes-pool-plan.md`](docs/notes-pool-plan.md).
+> **Notes pool demo:** retrieve scattered household notes into a question — [`docs/notes-pool.md`](docs/notes-pool.md). Run `./scripts/notes-demo.sh` (works without llama.cpp).
 >
 > **Trust note:** llama.cpp RPC has **no authentication and no encryption**. Use **localhost or a trusted LAN only**. Never expose `ggml-rpc-server` to the public internet.
 
@@ -49,6 +49,8 @@ INTERACTIVE=1 ./scripts/demo.sh
 ```
 
 One-shot CLI (no browser): `./scripts/demo.sh`
+
+Notes pool (no llama.cpp required): `./scripts/notes-demo.sh` → http://127.0.0.1:8081
 
 `demo.sh` fails clearly if `ggml-rpc-server` / `llama-server` / `llama-cli` or the model is missing, and tears down helper + RPC worker on exit or Ctrl-C.
 

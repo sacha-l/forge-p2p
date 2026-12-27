@@ -1,5 +1,15 @@
 # local-p2p-inference — design decisions
 
+## Notes pool — retrieve, do not train (2026-12-27)
+
+- **Decision**: First stage indexes OCR/text from household devices and prepends matching snippets to the prompt. No weight updates.
+- **Why**: The user asked for photos/notes from computer A, laptop B, and a phone to be askable now; training is a later step.
+- **Demo**: `--notes-demo` answers extractively when llama.cpp is absent so the pool can be tested on this VM.
+- **Mobile**: `--ui-bind` plus password. Default remains localhost.
+- **Sync**: HTTP OCR records to the coordinator, not gossip floods.
+
+
+
 ## Next stage — infra CLI (2026-12-27)
 
 - **Decision**: Implement the infra plan on this app: shared CLI, hashed models, `--split`, RPC bind vs announce, allowlist, coordinator heartbeat. Do not start Circle or rewrite helper/main/engine.

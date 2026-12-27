@@ -43,6 +43,25 @@
   let running = null; // AbortController while a prompt streams
   let history = []; // in-memory only
   let viewing = null; // history id shown in the output card
+  let notesList = [];
+
+  function notesToken() {
+    try {
+      return sessionStorage.getItem("notes-token") || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function authHeaders(extra) {
+    const headers = Object.assign({}, extra || {});
+    const tok = notesToken();
+    if (tok) {
+      headers["X-Notes-Token"] = tok;
+      headers.Authorization = "Bearer " + tok;
+    }
+    return headers;
+  }
 
   // ------------------------------------------------------------ helpers
 
@@ -85,12 +104,27 @@
 
   async function poll() {
     try {
-      const res = await fetch("/api/inference/status", { cache: "no-store" });
+      const res = await fetch("/api/inference/status", {
+        cache: "no-store",
+        headers: authHeaders(),
+      });
+      if (res.status === 401) {
+        $("view-offline").hidden = true;
+        $("view-main").hidden = false;
+        $("view-helper").hidden = true;
+        $("auth-card").hidden = false;
+        $("role-badge").textContent = "Locked";
+        return;
+      }
       if (!res.ok) throw new Error(String(res.status));
       status = await res.json();
       $("view-offline").hidden = true;
+      $("auth-card").hidden = true;
       if (status.role === "helper") renderHelper(status);
-      else renderMain(status);
+      else {
+        renderMain(status);
+        refreshNotes();
+      }
     } catch {
       $("view-offline").hidden = false;
       $("view-main").hidden = true;
@@ -107,20 +141,70 @@
     $("view-main").hidden = false;
     $("view-helper").hidden = true;
     $("role-badge").textContent = "Coordinator";
-    $("title").textContent = "Local inference pool";
-    $("lede").textContent =
-      "Type a prompt here. It runs on one model split across the machines below, all on your own network.";
-    $("oneshot-note").hidden = s.interactive;
+    $("title").textContent = s.notes_demo ? "Household notes pool" : "Local inference pool";
+    $("lede").textContent = s.notes_demo
+      ? "Ask about facts scattered across computer A, laptop B, and a phone. Matching notes are retrieved first."
+      : "Type a prompt here. It runs on one model split across the machines below, all on your own network.";
+    $("oneshot-note").hidden = s.interactive || s.notes_demo;
 
     renderStepper(s);
     renderEngineError(s);
     renderPoolWarnings(s);
     renderMachines(s);
     renderWorkspace(s);
+    renderNotes(s);
+  }
+
+  function renderNotes(s) {
+    const card = $("notes-card");
+    const count = s.notes_count || 0;
+    card.hidden = count === 0 && !s.notes_demo;
+    $("notes-count").textContent = `${count} note${count === 1 ? "" : "s"}`;
+    $("notes-hint").textContent = s.notes_demo
+      ? "Notes demo: answers quote matching notes. No language model is required."
+      : "Matching notes are retrieved into the prompt. Weights are not updated.";
+    const list = $("notes-list");
+    list.replaceChildren(
+      ...notesList.map((n) =>
+        el(
+          "li",
+          {},
+          el("span", { class: "tag muted" }, n.device),
+          el("strong", {}, n.title),
+          el("span", { class: "meta" }, n.text)
+        )
+      )
+    );
+    const hits = s.notes_hits || [];
+    $("notes-hits").hidden = hits.length === 0;
+    $("notes-hits-list").replaceChildren(
+      ...hits.map((h) => {
+        const rec = h.record || h;
+        return el(
+          "li",
+          {},
+          el("span", { class: "tag" }, rec.device || ""),
+          el("strong", {}, rec.title || ""),
+          el("span", { class: "meta" }, rec.text || "")
+        );
+      })
+    );
+  }
+
+  async function refreshNotes() {
+    try {
+      const res = await fetch("/api/notes", { cache: "no-store", headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json();
+      notesList = data.notes || [];
+      if (status) renderNotes(status);
+    } catch {
+      /* next poll */
+    }
   }
 
   function renderPoolWarnings(s) {
-    const localOnly = !!s.local_only;
+    const localOnly = !!s.local_only && !s.notes_demo;
     $("local-only-banner").hidden = !localOnly;
 
     const missing = s.missing_endpoints || [];
@@ -285,7 +369,9 @@
     }
 
     let hint = "";
-    if (s.local_only) {
+    if (s.notes_demo) {
+      hint = "Notes demo answers from retrieved household notes. Helpers are optional.";
+    } else if (s.local_only) {
       hint =
         s.use_split === false
           ? "This run is local-only (" + (s.split_mode || "auto") + "). Helpers are not used."
@@ -311,7 +397,8 @@
     if (running) return; // run/stop buttons are owned by the active run
 
     let reason = "";
-    if (!s.interactive) reason = "One-shot mode";
+    if (!s.interactive && !s.notes_demo) reason = "One-shot mode";
+    else if (s.notes_demo) reason = "";
     else if (s.engine.state === "idle") reason = "Waiting for machines…";
     else if (s.engine.state === "loading") reason = "Loading the model…";
     else if (s.engine.state === "error") reason = "Model not loaded";
@@ -328,7 +415,10 @@
       if (!ok) return;
     }
     try {
-      const res = await fetch("/api/inference/restart", { method: "POST" });
+      const res = await fetch("/api/inference/restart", {
+        method: "POST",
+        headers: authHeaders(),
+      });
       if (!res.ok) $("machines-hint").textContent = await res.text();
     } catch {
       /* next poll shows offline state */
@@ -350,7 +440,8 @@
 
   async function run() {
     const text = $("prompt").value.trim();
-    if (!text || running || !status || status.engine.state !== "ready") return;
+    if (!text || running || !status) return;
+    if (!status.notes_demo && status.engine.state !== "ready") return;
 
     const p = PRESETS[preset];
     const entry = {
@@ -380,7 +471,7 @@
     try {
       const res = await fetch("/api/inference/generate", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: authHeaders({ "content-type": "application/json" }),
         body: JSON.stringify({
           prompt: p.wrap(text),
           system: p.system,
@@ -459,22 +550,43 @@
     receipt.hidden = !r && !entry.stopped;
     receipt.replaceChildren();
     if (r) {
-      const localOnly = !r.rpc || r.rpc.length === 0;
+      const extractive = !!r.extractive;
+      const localOnly = !extractive && (!r.rpc || r.rpc.length === 0);
+      const helpers = extractive
+        ? "none — notes demo"
+        : localOnly
+          ? "none — local only"
+          : r.rpc.join(", ");
       const rows = [
         ["Model", r.model || "—"],
-        ["Machines", localOnly ? "1 (this machine only)" : `${r.machines} (this + ${r.rpc.length})`],
+        [
+          "Machines",
+          extractive
+            ? "1 (notes demo)"
+            : localOnly
+              ? "1 (this machine only)"
+              : `${r.machines} (this + ${r.rpc.length})`,
+        ],
         ["Tokens", r.prompt_tokens != null ? `${r.tokens} out · ${r.prompt_tokens} in` : `${r.tokens}`],
         ["Time", `${(r.elapsed_ms / 1000).toFixed(1)}s · ${r.tokens_per_sec.toFixed(1)} tok/s`],
-        ["Helpers used", localOnly ? "none — local only" : r.rpc.join(", ")],
+        ["Helpers used", helpers],
       ];
+      if (r.notes && r.notes.length) {
+        rows.push([
+          "Notes used",
+          r.notes.map((n) => `${n.device} / ${n.title}`).join(", "),
+        ]);
+      }
       for (const [k, v] of rows) receipt.append(el("div", {}, el("dt", {}, k), el("dd", {}, v)));
       receipt.append(
         el(
           "div",
           { class: "wide" + (localOnly ? " warn" : "") },
-          localOnly
-            ? "Local-only run: no helper RPC endpoints were in the loaded model. Not a pooled split."
-            : "No cloud API called. Computed only by the machines listed, over your local network."
+          extractive
+            ? "Notes demo: answer quoted from retrieved household notes. No language model was loaded."
+            : localOnly
+              ? "Local-only run: no helper RPC endpoints were in the loaded model. Not a pooled split."
+              : "No cloud API called. Computed only by the machines listed, over your local network."
         )
       );
     } else if (entry.stopped) {
@@ -613,6 +725,23 @@
   $("copy-btn").addEventListener("click", copyOutput);
   $("restart-btn").addEventListener("click", restartEngine);
   $("retry-btn").addEventListener("click", restartEngine);
+  $("auth-btn").addEventListener("click", () => {
+    const value = $("ui-password").value.trim();
+    try {
+      sessionStorage.setItem("notes-token", value);
+    } catch {
+      /* ignore */
+    }
+    poll();
+  });
+  $("notes-ingest-btn").addEventListener("click", async () => {
+    try {
+      await fetch("/api/notes/ingest", { method: "POST", headers: authHeaders() });
+      refreshNotes();
+    } catch {
+      /* next poll */
+    }
+  });
 
   if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
     const kbd = document.querySelector("#run-btn kbd");

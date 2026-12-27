@@ -8,6 +8,7 @@ use local_p2p_inference::helper::{self};
 use local_p2p_inference::join::{fill_helper_defaults, fill_main_defaults};
 use local_p2p_inference::main_role::{self};
 use local_p2p_inference::models::{fetch_model, list_models};
+use local_p2p_inference::notes;
 use local_p2p_inference::preflight::{print_report, run_preflight, PreflightOpts};
 
 #[tokio::main]
@@ -65,5 +66,6 @@ async fn main() -> Result<()> {
             fill_main_defaults(&mut opts)?;
             main_role::run(opts).await
         }
+        Role::Notes { cmd } => notes::run_cli(cmd).await,
     }
 }

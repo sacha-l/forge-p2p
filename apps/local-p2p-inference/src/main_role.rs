@@ -56,6 +56,15 @@ pub struct MainOpts {
     pub ngl_when_local: bool,
     /// Empty = admit every helper (trusted LAN default).
     pub allow_peer: Vec<String>,
+    /// Household notes folder. `None` disables retrieval.
+    pub notes_dir: Option<PathBuf>,
+    pub notes_device: String,
+    /// Extractive answers when llama.cpp is not loaded.
+    pub notes_demo: bool,
+    /// forge-ui bind host. Default localhost.
+    pub ui_bind: String,
+    /// Token required for app APIs when set.
+    pub ui_password: Option<String>,
 }
 
 /// Run main: discover helpers, then print or spawn inference.
@@ -83,6 +92,19 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         println!("Placement: local layers use -ngl {} (no --rpc).", opts.ngl);
     }
     println!("UI:      http://127.0.0.1:{}", opts.ui_port);
+    if !crate::notes::is_loopback_bind(&opts.ui_bind) {
+        let lan = crate::join::detect_lan_ip();
+        println!(
+            "UI LAN:  http://{lan}:{}  (bind {})",
+            opts.ui_port, opts.ui_bind
+        );
+        if let Some(pw) = &opts.ui_password {
+            println!("UI password / X-Notes-Token: {pw}");
+        }
+    }
+    if opts.notes_demo {
+        println!("Notes demo: retrieve fixture notes; llama.cpp optional.");
+    }
     if opts.wait_for_helpers == 0 {
         println!("Local-only: not waiting for helper announces.");
     } else {
@@ -100,18 +122,50 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         opts.split,
         opts.use_split,
     );
-    let (engine_tx, engine_rx) = if opts.interactive {
+    let load_llama = opts.interactive && should_load_llama(&opts);
+    let (engine_tx, engine_rx) = if load_llama {
         let (tx, rx) = mpsc::channel::<EngineCmd>(8);
         (Some(tx), Some(rx))
     } else {
         (None, None)
     };
-    let api_state = ApiState::new(session.clone(), engine_tx.clone(), opts.engine_port);
+    let mut api_state = ApiState::new(session.clone(), engine_tx.clone(), opts.engine_port);
+    if opts.notes_dir.is_some() || opts.notes_demo {
+        let index_path = crate::notes::default_index_path();
+        let mut index = crate::notes::NotesIndex::load(&index_path).unwrap_or_default();
+        if let Some(dir) = &opts.notes_dir {
+            let n = crate::notes::ingest_household(&mut index, dir, &opts.notes_device)
+                .with_context(|| format!("ingest notes from {}", dir.display()))?;
+            index.save(&index_path)?;
+            println!("Notes:   ingested {n} record(s) from {}", dir.display());
+        }
+        api_state = api_state.with_notes(
+            index,
+            opts.notes_dir.clone(),
+            opts.notes_device.clone(),
+            index_path,
+            opts.notes_demo,
+            opts.ui_password.clone(),
+        );
+        if opts.notes_demo && !load_llama {
+            session.write().await.engine = crate::session::EngineStatus::Ready;
+        }
+    } else if opts.ui_password.is_some() {
+        api_state = api_state.with_notes(
+            crate::notes::NotesIndex::default(),
+            None,
+            opts.notes_device.clone(),
+            crate::notes::default_index_path(),
+            false,
+            opts.ui_password.clone(),
+        );
+    }
 
     let (dial_tx, mut dial_rx) = mpsc::channel::<DialRequest>(64);
     let static_dir = format!("{}/static", env!("CARGO_MANIFEST_DIR"));
     let ui = ForgeUI::new()
         .with_port(opts.ui_port)
+        .with_bind(&opts.ui_bind)
         .with_app_name("local-p2p-inference :: main")
         .with_app_static_dir(&static_dir)
         .with_local_peer_id(&peer_id)
@@ -149,20 +203,23 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         dial_peer(&mut node, &ui, pid.clone(), addr.clone()).await;
     }
 
-    if let (Some(tx), Some(rx)) = (engine_tx, engine_rx) {
-        let cfg = EngineConfig {
-            bin_dir: opts.llama_bin_dir.clone(),
-            model: opts.model.clone(),
-            ctx_size: opts.ctx_size,
-            port: opts.engine_port,
-            ngl: opts.ngl,
-        };
-        tokio::spawn(engine::supervise(cfg, session.clone(), ui.clone(), rx));
+    if opts.interactive {
+        if let (Some(tx), Some(rx)) = (engine_tx.clone(), engine_rx) {
+            let cfg = EngineConfig {
+                bin_dir: opts.llama_bin_dir.clone(),
+                model: opts.model.clone(),
+                ctx_size: opts.ctx_size,
+                port: opts.engine_port,
+                ngl: opts.ngl,
+            };
+            tokio::spawn(engine::supervise(cfg, session.clone(), ui.clone(), rx));
+            let _ = tx;
+        }
         return run_interactive(
             node,
             ui,
             session,
-            tx,
+            engine_tx,
             dial_rx,
             InteractiveCfg {
                 wait_for_helpers: opts.wait_for_helpers,
@@ -327,17 +384,42 @@ struct InteractiveCfg {
 
 /// Interactive session: keep discovering, auto-load the model once enough
 /// helpers are live, and serve prompts from the app panel until Ctrl-C.
+fn should_load_llama(opts: &MainOpts) -> bool {
+    if !opts.notes_demo {
+        return true;
+    }
+    if !opts.model.is_file() {
+        return false;
+    }
+    let server = "llama-server";
+    let bin = match &opts.llama_bin_dir {
+        Some(dir) => dir.join(server),
+        None => PathBuf::from(server),
+    };
+    bin.is_file() || which_bin(server)
+}
+
+fn which_bin(name: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|dir| dir.join(name).is_file())
+        })
+        .unwrap_or(false)
+}
+
 async fn run_interactive(
     mut node: Core,
     ui: UiHandle,
     session: Shared,
-    engine_tx: mpsc::Sender<EngineCmd>,
+    engine_tx: Option<mpsc::Sender<EngineCmd>>,
     mut dial_rx: mpsc::Receiver<DialRequest>,
     cfg: InteractiveCfg,
 ) -> Result<()> {
     let wait_for_helpers = cfg.wait_for_helpers;
     let allow_peer = cfg.allow_peer;
-    if wait_for_helpers == 0 {
+    if engine_tx.is_none() {
+        println!("Interactive mode: notes demo — answer from retrieved notes (no llama-server).");
+    } else if wait_for_helpers == 0 {
         println!("Interactive mode: local-only — loading the model on this machine.");
     } else {
         println!("Interactive mode: the model loads once {wait_for_helpers} helper(s) are live.");
@@ -383,10 +465,11 @@ async fn run_interactive(
                     && session.read().await.live_endpoints().len() >= wait_for_helpers
                 {
                     auto_started = true;
-                    engine_tx
-                        .send(EngineCmd::Start)
-                        .await
-                        .map_err(|_| anyhow!("engine supervisor stopped"))?;
+                    if let Some(tx) = &engine_tx {
+                        tx.send(EngineCmd::Start)
+                            .await
+                            .map_err(|_| anyhow!("engine supervisor stopped"))?;
+                    }
                 }
             }
         }
