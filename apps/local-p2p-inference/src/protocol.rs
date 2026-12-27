@@ -39,6 +39,36 @@ impl HelperAnnounce {
     }
 }
 
+/// Periodic coordinator heartbeat so helpers can tell when main is gone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CoordinatorBeat {
+    /// Always `"main"` so helpers can tell this apart from a helper announce.
+    pub role: String,
+    pub peer_id: String,
+}
+
+impl CoordinatorBeat {
+    pub fn new(peer_id: impl Into<String>) -> Self {
+        Self {
+            role: "main".into(),
+            peer_id: peer_id.into(),
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    pub fn decode(raw: &str) -> Option<Self> {
+        let beat: Self = serde_json::from_str(raw).ok()?;
+        if beat.role == "main" {
+            Some(beat)
+        } else {
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +86,13 @@ mod tests {
         let b = HelperAnnounce::decode(&raw).expect("decode");
         assert_eq!(a, b);
         assert_eq!(b.rpc_endpoint(), "192.168.1.20:50052");
+    }
+
+    #[test]
+    fn coordinator_beat_round_trips_and_is_not_a_helper() {
+        let beat = CoordinatorBeat::new("12D3KooWMain");
+        let raw = String::from_utf8(beat.encode()).expect("utf8");
+        assert_eq!(CoordinatorBeat::decode(&raw).unwrap(), beat);
+        assert!(HelperAnnounce::decode(&raw).is_none());
     }
 }

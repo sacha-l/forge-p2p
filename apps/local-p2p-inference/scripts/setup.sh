@@ -8,7 +8,10 @@
 #   INTERACTIVE=1 ./scripts/demo.sh   # web UI at http://127.0.0.1:8081
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+lpi_init_paths
+ROOT="$LPI_ROOT"
 
 echo "[setup] building llama.cpp (RPC)…"
 "$ROOT/scripts/build-llama.sh"

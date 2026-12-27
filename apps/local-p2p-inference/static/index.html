@@ -77,8 +77,9 @@
           <h2>Running on this machine only</h2>
           <p id="local-only-msg">
             No helper RPC endpoints are in the loaded model. Prompts are not
-            split across the pool. Connect a helper and reload before claiming
-            a multi-machine run.
+            split across the pool. If you started with <code>--split auto</code>
+            and the model fits this machine, that is expected. Use
+            <code>--split always</code> to force a pooled run.
           </p>
         </section>
 
@@ -204,6 +205,10 @@
             <div>
               <dt>Connected peers</dt>
               <dd id="helper-peers">—</dd>
+            </div>
+            <div>
+              <dt>Coordinator</dt>
+              <dd id="helper-coord">—</dd>
             </div>
           </dl>
         </section>

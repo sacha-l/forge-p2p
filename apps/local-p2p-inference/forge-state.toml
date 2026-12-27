@@ -4,28 +4,27 @@ branch = "dev/local-p2p-inference"
 created = "2026-12-14T07:54:00Z"
 
 [progress]
-total_steps = 5
-current_step = 5
+total_steps = 14
+current_step = 14
 status = "complete"
-last_completed_step = 5
-last_updated = "2026-12-25T22:55:00Z"
+last_completed_step = 14
+last_updated = "2026-12-27T22:20:00Z"
 
 [current_step]
-title = "3-node real scenario report — syncing, gossiping, expiry"
+title = "Real split proof"
 attempt = 1
 files_modified = [
-  "scripts/three-node-scenario.sh",
-  "reports/3-node-p2p-test.md",
-  "reports/3-node-p2p-test.metrics.json",
-  "rust-toolchain.toml",
-  "README.md",
-  "decisions.md",
-  ".gitignore",
+  "docs/bench.md",
+  "docs/cli.md",
+  "docs/split.md",
+  "docs/models.md",
+  "docs/security.md",
+  "docs/join.md",
 ]
 
 [blocker]
 step = 0
-description = ""
+description = "Step 14 household XPS/Mac too-large-model bench skipped: this environment has no such hardware. See docs/bench.md."
 is_library_issue = false
 
 [validation]

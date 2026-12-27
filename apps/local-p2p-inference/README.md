@@ -20,6 +20,8 @@ Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — working P2P apps on
 
 > **Branch note:** Use **`dev/local-p2p-inference`** (or a PR branch based on it). Repo **`main` is templates-only** — it does not contain this app.
 >
+> **Next stage:** mesh infra, split CLI, and per-feature docs — see [`docs/infra-plan.md`](docs/infra-plan.md), [`docs/cli.md`](docs/cli.md), [`docs/split.md`](docs/split.md).
+>
 > **Trust note:** llama.cpp RPC has **no authentication and no encryption**. Use **localhost or a trusted LAN only**. Never expose `ggml-rpc-server` to the public internet.
 
 > [!IMPORTANT]
@@ -196,29 +198,35 @@ Routes: `GET /api/inference/status`, `POST /api/inference/generate` (SSE), `POST
 
 ## Two laptops on the same Wi‑Fi
 
-On both machines: checkout this branch, `./scripts/build-llama.sh`, `cargo build --release`. Model only needed on main (`./scripts/fetch-model.sh`). Open firewall for SwarmNL (`53000`/`53100`), UDP `+1`, and RPC (`50152` on the helper). Prefer announcing the **LAN IP**, not `127.0.0.1`.
+On both machines: checkout this branch, `./scripts/setup.sh`. Model only needed on main. Default RPC bind is **localhost**; a second laptop cannot dial the helper until you opt in (`--rpc-bind 0.0.0.0` on a trusted LAN) or use WireGuard/SSH. See [`docs/join.md`](docs/join.md) and [`docs/security.md`](docs/security.md).
 
 ```bash
-# Laptop B — helper (use your LAN IP)
-cargo run --release -- helper \
-  --rpc-host 192.168.1.20 --rpc-port 50152 \
-  --spawn-rpc-server --llama-bin-dir ../../../.cache/llama.cpp/build/bin
+# Laptop B — helper (trusted LAN: bind RPC beyond localhost)
+cargo run --release -- join helper --rpc-bind 0.0.0.0
 
-# Laptop A — main (interactive)
-cargo run --release -- main \
-  --model ../../../.cache/models/tiny.gguf --interactive \
-  --llama-bin-dir ../../../.cache/llama.cpp/build/bin \
+# Laptop A — main (tiny fits one machine; --split always forces the pool)
+cargo run --release -- join main --model tiny --interactive --split always \
   --dial-peer-id '<HELPER_PEER_ID>' \
-  --dial-addr '/ip4/192.168.1.20/tcp/53000'
+  --dial-addr '/ip4/<HELPER_LAN_IP>/tcp/53000'
 ```
 
 Then open http://127.0.0.1:8081 on A.
 
+## When to split
+
+`--split auto` (default) stays local when the model fits this machine. Tiny is faster local-only (see [`reports/3-node-p2p-test.md`](reports/3-node-p2p-test.md)). `demo.sh` passes `--split always` so the one-machine demo still shows the pool. Details: [`docs/split.md`](docs/split.md). Hardware proof for a too-large model: [`docs/bench.md`](docs/bench.md) (skipped on this CI/cloud box).
+
 ## CLI summary
 
+Full flag list: [`docs/cli.md`](docs/cli.md). Catalog: [`docs/models.md`](docs/models.md).
+
 ```text
-local-p2p-inference helper --rpc-port 50152 [--rpc-host LAN_IP] [--spawn-rpc-server]
-local-p2p-inference main --model path.gguf --interactive [--wait-for-helpers N]
+local-p2p-inference preflight [--llama-bin-dir DIR] [--model PATH|ID]
+local-p2p-inference models list | models fetch tiny
+local-p2p-inference join helper [--rpc-bind ADDR]
+local-p2p-inference join main --model tiny --interactive [--split auto|always|never]
+local-p2p-inference helper --rpc-port 50152 [--rpc-host ADDR] [--rpc-bind ADDR] [--spawn-rpc-server]
+local-p2p-inference main --model path.gguf --interactive [--wait-for-helpers N] [--split auto]
 local-p2p-inference main --model path.gguf [--spawn] [--prompt …]
 ```
 
@@ -248,7 +256,9 @@ Requires a recent stable Rust toolchain (see `rust-toolchain.toml`).
 - **RPC is insecure** — unauthenticated, unencrypted; CVE-2026-137567 fixed in **b12658+**. Trusted LAN / localhost only.
 - **Activations can leak prompts** on the wire ([arXiv:2503.09291](https://arxiv.org/abs/2503.09291)). “Stays in the room” means “stays on this network.”
 - Discovery (gossip / mDNS) is convenience, not access control.
-- Encrypted transport, NAT traversal, invite/revoke, speculative decoding are **out of scope** here (see Circle / later milestones).
+- Default join keeps RPC on localhost. LAN bind is explicit. SwarmNL cannot tunnel llama.cpp TCP; use WireGuard or SSH ([`docs/security.md`](docs/security.md)).
+- If the coordinator sleeps, helpers show **coordinator offline** and do not offer prompts ([`docs/join.md`](docs/join.md)).
+- Encrypted llama.cpp RPC, NAT traversal, invite/revoke, speculative decoding, and household RAG are **out of scope** here.
 
 ## Architecture (short)
 

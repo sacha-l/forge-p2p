@@ -130,3 +130,115 @@ async fn main_learns_helper_rpc_address() {
 
     assert!(result.is_ok(), "integration test timed out");
 }
+
+#[tokio::test]
+async fn helper_learns_coordinator_heartbeat() {
+    use local_p2p_inference::protocol::CoordinatorBeat;
+
+    let result = tokio::time::timeout(Duration::from_secs(45), async {
+        let config_main = BootstrapConfig::new().with_tcp(49020).with_udp(49021);
+        let mut main = CoreBuilder::with_config(config_main)
+            .build()
+            .await
+            .expect("main build");
+
+        let mut main_peer_id = String::new();
+        for _ in 0..20 {
+            if let Some(NetworkEvent::NewListenAddr { local_peer_id, .. }) = main.next_event().await
+            {
+                main_peer_id = local_peer_id.to_string();
+            } else {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if !main_peer_id.is_empty() {
+                break;
+            }
+        }
+        assert!(!main_peer_id.is_empty(), "main should expose a PeerId");
+
+        let mut bootnodes = HashMap::new();
+        bootnodes.insert(
+            main_peer_id.clone(),
+            format!("/ip4/127.0.0.1/tcp/{}", 49020),
+        );
+        let config_helper = BootstrapConfig::new()
+            .with_tcp(49030)
+            .with_udp(49031)
+            .with_bootnodes(bootnodes);
+        let mut helper = CoreBuilder::with_config(config_helper)
+            .build()
+            .await
+            .expect("helper build");
+
+        while helper.next_event().await.is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if helper.next_event().await.is_none() {
+                break;
+            }
+        }
+
+        let join_m = main
+            .query_network(AppData::GossipsubJoinNetwork(TOPIC.to_string()))
+            .await;
+        assert!(
+            matches!(join_m, Ok(AppResponse::GossipsubJoinSuccess)),
+            "main join: {join_m:?}"
+        );
+        let join_h = helper
+            .query_network(AppData::GossipsubJoinNetwork(TOPIC.to_string()))
+            .await;
+        assert!(
+            matches!(join_h, Ok(AppResponse::GossipsubJoinSuccess)),
+            "helper join: {join_h:?}"
+        );
+
+        tokio::time::sleep(Duration::from_secs(5)).await;
+
+        let beat = CoordinatorBeat::new(main_peer_id.clone());
+        let payload = beat.encode();
+        let mut learned: Option<CoordinatorBeat> = None;
+        for attempt in 0..40 {
+            let _ = main
+                .query_network(AppData::GossipsubJoinNetwork(TOPIC.to_string()))
+                .await;
+            let broadcast = AppData::GossipsubBroadcastMessage {
+                topic: TOPIC.to_string(),
+                message: vec![payload.clone()],
+            };
+            let _ = main.query_network(broadcast).await;
+
+            for _ in 0..20 {
+                if let Some(NetworkEvent::GossipsubIncomingMessageHandled { data, .. }) =
+                    helper.next_event().await
+                {
+                    for msg in data {
+                        if let Some(b) = CoordinatorBeat::decode(&msg) {
+                            learned = Some(b);
+                            break;
+                        }
+                    }
+                }
+                if learned.is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            if learned.is_some() {
+                break;
+            }
+            if attempt % 2 == 1 {
+                let _ = helper
+                    .query_network(AppData::GossipsubJoinNetwork(TOPIC.to_string()))
+                    .await;
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+
+        let learned = learned.expect("helper should learn coordinator heartbeat");
+        assert_eq!(learned.peer_id, main_peer_id);
+        assert_eq!(learned.role, "main");
+    })
+    .await;
+
+    assert!(result.is_ok(), "coordinator heartbeat test timed out");
+}

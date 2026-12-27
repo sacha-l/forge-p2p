@@ -1,0 +1,12 @@
+# Pinned GGUF catalog for local-p2p-inference.
+# SHA-256 values come from the Hugging Face LFS oid for each file.
+
+[[models]]
+id = "tiny"
+repo = "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF"
+file = "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf"
+revision = "main"
+sha256 = "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0"
+size_bytes = 668788096
+local_name = "tiny.gguf"
+purpose = "demo / tests — fits on one machine; do not split for speed"

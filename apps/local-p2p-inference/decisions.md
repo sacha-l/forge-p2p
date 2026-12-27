@@ -1,5 +1,15 @@
 # local-p2p-inference — design decisions
 
+## Next stage — infra CLI (2026-12-27)
+
+- **Decision**: Implement the infra plan on this app: shared CLI, hashed models, `--split`, RPC bind vs announce, allowlist, coordinator heartbeat. Do not start Circle or rewrite helper/main/engine.
+- **Why**: The 3-node report already shows split works and is slower on tiny.gguf. The gap is usability, honest `--split auto`, and RPC exposure — not a second codebase.
+- **Reuse**: `join` / `preflight` / `models` call existing run paths. Scripts share `lib.sh`. `fetch-model.sh` calls `models fetch` (one hasher).
+- **Tunnel**: SwarmNL 0.2.1 cannot carry llama.cpp TCP. No homemade crypto; document WireGuard/SSH.
+- **Step 14**: Real too-large-model LAN bench skipped here (no XPS/Mac pair). Existing 3-node tiny report stands.
+- **Plan**: [`docs/infra-plan.md`](docs/infra-plan.md).
+
+
 ## Step 1 — Gossip for helper announcements (not SwarmNL RPC)
 
 - **Context**: Helpers must advertise `host:port` for llama.cpp's `rpc-server` to the main node.

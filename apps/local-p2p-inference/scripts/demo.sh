@@ -7,12 +7,13 @@
 # Setup:    ./scripts/setup.sh
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
-CACHE="${LLAMA_CACHE:-$REPO_ROOT/.cache}"
-LLAMA_SRC="${LLAMA_SRC:-$CACHE/llama.cpp}"
-BIN_DIR="${LLAMA_BIN_DIR:-$LLAMA_SRC/build/bin}"
-MODEL="${MODEL:-$CACHE/models/tiny.gguf}"
+# shellcheck source=lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+lpi_init_paths
+
+ROOT="$LPI_ROOT"
+BIN_DIR="$LPI_BIN_DIR"
+MODEL="$LPI_MODEL"
 PROMPT="${PROMPT:-Say hello in one short sentence.}"
 N_PREDICT="${N_PREDICT:-24}"
 # Prefer 50152: some cloud VMs already claim 50052.
@@ -29,9 +30,8 @@ die() { printf '[demo] ERROR: %s\n' "$*" >&2; exit 1; }
 
 need_bin() {
   local name="$1"
-  local p="$BIN_DIR/$name"
-  if [[ ! -x "$p" ]]; then
-    die "missing executable $p
+  if ! lpi_need_bin "$name" "$BIN_DIR"; then
+    die "missing executable $BIN_DIR/$name
   Build llama.cpp with RPC first:
     ./scripts/build-llama.sh
   Or point LLAMA_BIN_DIR at a directory that contains $name."
@@ -39,11 +39,7 @@ need_bin() {
 }
 
 # ---- preflight: fail clearly before starting anything ----
-if [[ -x "$BIN_DIR/ggml-rpc-server" ]]; then
-  :
-elif [[ -x "$BIN_DIR/rpc-server" ]]; then
-  :
-else
+if ! lpi_need_bin ggml-rpc-server "$BIN_DIR"; then
   die "missing $BIN_DIR/ggml-rpc-server (llama.cpp RPC worker)
   Build with:  ./scripts/build-llama.sh
   Or set:      LLAMA_BIN_DIR=/path/to/llama.cpp/build/bin"
@@ -60,22 +56,7 @@ if [[ ! -f "$MODEL" ]]; then
   Or run everything via:     ./scripts/setup.sh"
 fi
 
-# Kill anything still listening on the ports this demo owns (leftover from a
-# previous Ctrl-C / crash). Best-effort; ignore permission / empty matches.
-free_port() {
-  local port="$1"
-  local pids
-  pids="$(ss -ltnp 2>/dev/null | awk -v p=":$port" '$4 ~ p {print}' | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true)"
-  if [[ -z "$pids" ]]; then
-    return 0
-  fi
-  log "freeing port $port (stale pid(s): $pids)"
-  # shellcheck disable=SC2086
-  kill -TERM $pids 2>/dev/null || true
-  sleep 0.3
-  # shellcheck disable=SC2086
-  kill -KILL $pids 2>/dev/null || true
-}
+free_port() { lpi_free_port "$1"; }
 
 free_port "$RPC_PORT"
 free_port "$HELPER_TCP"
@@ -123,6 +104,7 @@ log "starting helper (tcp=$HELPER_TCP rpc=$RPC_PORT) — log: $HELPER_LOG"
 # Own process group so cleanup can kill helper + ggml-rpc-server together.
 setsid "$APP" helper \
   --rpc-host 127.0.0.1 \
+  --rpc-bind 127.0.0.1 \
   --rpc-port "$RPC_PORT" \
   --tcp-port "$HELPER_TCP" \
   --udp-port $((HELPER_TCP + 1)) \
@@ -153,6 +135,7 @@ COMMON_MAIN=(
   --udp-port $((MAIN_TCP + 1))
   --ui-port "$MAIN_UI"
   --wait-for-helpers 1
+  --split always
   --llama-bin-dir "$BIN_DIR"
   --dial-peer-id "$HELPER_PEER"
   --dial-addr "/ip4/127.0.0.1/tcp/${HELPER_TCP}"
