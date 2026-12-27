@@ -7,11 +7,13 @@
 #   ./scripts/three-node-scenario.sh
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
-CACHE="${LLAMA_CACHE:-$REPO_ROOT/.cache}"
-BIN_DIR="${LLAMA_BIN_DIR:-$CACHE/llama.cpp/build/bin}"
-MODEL="${MODEL:-$CACHE/models/tiny.gguf}"
+# shellcheck source=lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+lpi_init_paths
+
+ROOT="$LPI_ROOT"
+BIN_DIR="$LPI_BIN_DIR"
+MODEL="$LPI_MODEL"
 LOG_DIR="${LOG_DIR:-$ROOT/scripts/logs/three-node-$(date -u +%Y%m%dT%H%M%SZ)}"
 REPORT="${REPORT:-$ROOT/reports/3-node-p2p-test.md}"
 METRICS_JSON="$LOG_DIR/metrics.json"
@@ -41,7 +43,7 @@ now_ms() { date +%s%3N; }
 epoch() { date +%s; }
 
 need() {
-  [[ -x "$BIN_DIR/$1" ]] || die "missing $BIN_DIR/$1 — run ./scripts/setup.sh"
+  lpi_need_bin "$1" "$BIN_DIR" || die "missing $BIN_DIR/$1 — run ./scripts/setup.sh"
 }
 [[ -f "$MODEL" ]] || die "missing model $MODEL — run ./scripts/setup.sh"
 need ggml-rpc-server
@@ -50,22 +52,7 @@ need llama-server
 mkdir -p "$LOG_DIR" "$(dirname "$REPORT")"
 cd "$ROOT"
 
-free_port() {
-  local port="$1"
-  local pids
-  if [[ -x "$SS_BIN" ]]; then
-    pids="$("$SS_BIN" -ltnp 2>/dev/null | awk -v p=":$port" '$4 ~ p {print}' | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u || true)"
-  else
-    pids=""
-  fi
-  [[ -z "$pids" ]] && return 0
-  log "freeing port $port (pids: $pids)"
-  # shellcheck disable=SC2086
-  kill -TERM $pids 2>/dev/null || true
-  sleep 0.3
-  # shellcheck disable=SC2086
-  kill -KILL $pids 2>/dev/null || true
-}
+free_port() { lpi_free_port "$1"; }
 
 kill_tree() {
   local pid="$1"
@@ -129,6 +116,7 @@ start_helper() {
   # Extra args: optional --boot-peer-id / --boot-addr
   setsid "$APP" helper \
     --rpc-host 127.0.0.1 \
+    --rpc-bind 127.0.0.1 \
     --rpc-port "$rpc" \
     --tcp-port "$tcp" \
     --udp-port $((tcp + 1)) \
@@ -155,6 +143,7 @@ start_main() {
     --ui-port "$MAIN_UI" \
     --engine-port "$ENGINE_PORT" \
     --wait-for-helpers "$wait_n" \
+    --split always \
     --llama-bin-dir "$BIN_DIR" \
     --ctx-size "${CTX_SIZE:-2048}" \
     "$@" \

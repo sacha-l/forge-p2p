@@ -15,6 +15,7 @@ use tokio::sync::RwLock;
 
 use crate::command::InferenceCommand;
 use crate::protocol::HelperAnnounce;
+use crate::split::SplitMode;
 
 /// A helper is shown as stale when no announce arrived for this long.
 pub const STALE_AFTER: Duration = Duration::from_secs(15);
@@ -60,6 +61,8 @@ pub struct SessionState {
     pub interactive: bool,
     pub model: Option<PathBuf>,
     pub wait_for_helpers: usize,
+    pub split_mode: SplitMode,
+    pub use_split: bool,
 
     // ---- main ----
     pub engine: EngineStatus,
@@ -80,6 +83,11 @@ pub struct SessionState {
     pub rpc_worker_up: Option<bool>,
     pub announce_every: Option<Duration>,
     pub last_announce: Option<Instant>,
+    /// Last coordinator heartbeat. `None` until the first beat arrives.
+    pub last_coordinator: Option<Instant>,
+    pub coordinator_peer_id: Option<String>,
+    /// True after a heartbeat was seen and then went stale.
+    pub coordinator_offline: bool,
 
     // ---- both ----
     pub connected: HashSet<String>,
@@ -95,6 +103,8 @@ impl SessionState {
             interactive: false,
             model: None,
             wait_for_helpers: 0,
+            split_mode: SplitMode::Auto,
+            use_split: false,
             engine: EngineStatus::Idle,
             engine_gen: 0,
             helpers: BTreeMap::new(),
@@ -106,15 +116,26 @@ impl SessionState {
             rpc_worker_up: None,
             announce_every: None,
             last_announce: None,
+            last_coordinator: None,
+            coordinator_peer_id: None,
+            coordinator_offline: false,
             connected: HashSet::new(),
         }
     }
 
     /// State for the main (prompt-side) node.
-    pub fn new_main(model: PathBuf, wait_for_helpers: usize, interactive: bool) -> Shared {
+    pub fn new_main(
+        model: PathBuf,
+        wait_for_helpers: usize,
+        interactive: bool,
+        split_mode: SplitMode,
+        use_split: bool,
+    ) -> Shared {
         let mut s = Self::base(Role::Main);
         s.model = Some(model);
         s.wait_for_helpers = wait_for_helpers;
+        s.split_mode = split_mode;
+        s.use_split = use_split;
         s.interactive = interactive;
         if !interactive {
             s.engine = EngineStatus::OneShot;
@@ -146,6 +167,22 @@ impl SessionState {
             },
         );
         is_new
+    }
+
+    /// Record a coordinator heartbeat from main.
+    pub fn record_coordinator(&mut self, peer_id: String) {
+        self.coordinator_peer_id = Some(peer_id);
+        self.last_coordinator = Some(Instant::now());
+        self.coordinator_offline = false;
+    }
+
+    /// RPC endpoints to pass to llama.cpp. Empty when this run is local-only.
+    pub fn rpc_endpoints_for_engine(&self) -> Vec<String> {
+        if self.use_split {
+            self.live_endpoints()
+        } else {
+            Vec::new()
+        }
     }
 
     /// RPC endpoints of helpers heard from within [`STALE_AFTER`], in a stable order.
@@ -222,11 +259,12 @@ impl SessionState {
         }
 
         let live = self.live_endpoints();
+        let engine_rpc = self.rpc_endpoints_for_engine();
         let engine_started = matches!(
             self.engine,
             EngineStatus::Loading | EngineStatus::Ready | EngineStatus::Error { .. }
         );
-        let pool_changed = self.interactive && engine_started && live != self.active_rpc;
+        let pool_changed = self.interactive && engine_started && engine_rpc != self.active_rpc;
         // Endpoints the running engine still depends on that are no longer live.
         let missing_endpoints: Vec<String> = self
             .active_rpc
@@ -248,6 +286,8 @@ impl SessionState {
             "interactive": self.interactive,
             "model": model_name,
             "wait_for_helpers": self.wait_for_helpers,
+            "split_mode": self.split_mode.as_str(),
+            "use_split": self.use_split,
             "live_helpers": live.len(),
             "live_endpoints": live,
             "engine": self.engine,
@@ -270,6 +310,10 @@ impl SessionState {
             "announce_every_secs": self.announce_every.map(|d| d.as_secs()),
             "last_announce_secs": self.last_announce.map(|t| t.elapsed().as_secs()),
             "connected_peers": self.connected.len(),
+            "coordinator_offline": self.coordinator_offline,
+            "coordinator_peer_id": self.coordinator_peer_id,
+            "coordinator_seen_secs": self.last_coordinator.map(|t| t.elapsed().as_secs()),
+            "offers_generation": false,
         })
     }
 }
@@ -300,7 +344,8 @@ mod tests {
 
     #[test]
     fn pool_change_detected_after_new_helper() {
-        let shared = SessionState::new_main(PathBuf::from("m.gguf"), 1, true);
+        let shared =
+            SessionState::new_main(PathBuf::from("m.gguf"), 1, true, SplitMode::Always, true);
         let mut s = shared.try_write().expect("lock");
         assert!(s.record_helper(announce("peer-a", 50152)));
         assert!(!s.record_helper(announce("peer-a", 50152)));
@@ -321,7 +366,8 @@ mod tests {
 
     #[test]
     fn local_only_flag_when_engine_has_no_rpc() {
-        let shared = SessionState::new_main(PathBuf::from("m.gguf"), 1, true);
+        let shared =
+            SessionState::new_main(PathBuf::from("m.gguf"), 0, true, SplitMode::Never, false);
         let mut s = shared.try_write().expect("lock");
         s.engine = EngineStatus::Ready;
         s.active_rpc.clear();
@@ -332,7 +378,8 @@ mod tests {
 
     #[test]
     fn missing_endpoints_when_helper_goes_stale() {
-        let shared = SessionState::new_main(PathBuf::from("m.gguf"), 1, true);
+        let shared =
+            SessionState::new_main(PathBuf::from("m.gguf"), 1, true, SplitMode::Always, true);
         let mut s = shared.try_write().expect("lock");
         s.record_helper(announce("peer-a", 50152));
         s.active_rpc = vec!["10.0.0.2:50152".into()];
@@ -355,5 +402,30 @@ mod tests {
             .expect("helper row");
         assert_eq!(helper["stale"], true);
         assert_eq!(helper["in_use"], true);
+    }
+
+    #[test]
+    fn coordinator_offline_after_stale_heartbeat() {
+        let shared =
+            SessionState::new_helper("127.0.0.1:50152".into(), true, Duration::from_secs(3));
+        let mut s = shared.try_write().expect("lock");
+        s.record_coordinator("12D3KooWMain".into());
+        assert_eq!(s.snapshot()["coordinator_offline"], false);
+        assert_eq!(s.snapshot()["offers_generation"], false);
+        s.last_coordinator = Some(Instant::now() - STALE_AFTER - Duration::from_secs(1));
+        s.coordinator_offline = true;
+        let snap = s.snapshot();
+        assert_eq!(snap["coordinator_offline"], true);
+        assert_eq!(snap["offers_generation"], false);
+    }
+
+    #[test]
+    fn local_only_engine_ignores_live_helpers() {
+        let shared =
+            SessionState::new_main(PathBuf::from("m.gguf"), 0, true, SplitMode::Auto, false);
+        let mut s = shared.try_write().expect("lock");
+        s.record_helper(announce("peer-a", 50152));
+        assert_eq!(s.live_endpoints().len(), 1);
+        assert!(s.rpc_endpoints_for_engine().is_empty());
     }
 }

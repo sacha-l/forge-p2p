@@ -14,10 +14,10 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 
 use crate::api::{self, ApiState};
-use crate::command::{rpc_server_binary, rpc_server_command};
+use crate::command::{rpc_probe_host, rpc_server_binary, rpc_server_command};
 use crate::node::{build_node, drain_listen_info, shutdown_signal};
-use crate::protocol::{HelperAnnounce, TOPIC};
-use crate::session::{SessionState, Shared};
+use crate::protocol::{CoordinatorBeat, HelperAnnounce, TOPIC};
+use crate::session::{SessionState, Shared, STALE_AFTER};
 
 /// CLI knobs for the helper process.
 pub struct HelperOpts {
@@ -25,6 +25,8 @@ pub struct HelperOpts {
     pub udp_port: u16,
     pub ui_port: u16,
     pub rpc_host: String,
+    /// Listen address for ggml-rpc-server (`-H`). Default localhost.
+    pub rpc_bind: String,
     pub rpc_port: u16,
     pub free_ram_mb: Option<u64>,
     pub free_vram_mb: Option<u64>,
@@ -51,12 +53,20 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
         println!("Listen:     {a}");
     }
     println!("RPC announce: {}:{}", opts.rpc_host, opts.rpc_port);
+    println!("RPC bind:     {}:{}", opts.rpc_bind, opts.rpc_port);
+    if opts.rpc_bind != "127.0.0.1" && opts.rpc_bind != "::1" && opts.rpc_bind != "localhost" {
+        println!(
+            "WARNING: --rpc-bind {} exposes unauthenticated llama.cpp RPC beyond localhost. \
+             Prefer a WireGuard/SSH forward (see docs/security.md).",
+            opts.rpc_bind
+        );
+    }
     println!("UI:         http://127.0.0.1:{}", opts.ui_port);
 
     let mut rpc_child: Option<Child> = None;
     if opts.spawn_rpc_server {
         let std_cmd =
-            rpc_server_command(opts.llama_bin_dir.as_deref(), &opts.rpc_host, opts.rpc_port);
+            rpc_server_command(opts.llama_bin_dir.as_deref(), &opts.rpc_bind, opts.rpc_port);
         let mut cmd = tokio::process::Command::from(std_cmd);
         cmd.stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -69,13 +79,13 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("ggml-rpc-server"),
             rpc_bin.display(),
-            opts.rpc_host,
+            opts.rpc_bind,
             opts.rpc_port
         );
         let mut child = cmd
             .spawn()
             .with_context(|| "failed to spawn ggml-rpc-server; set --llama-bin-dir")?;
-        wait_for_rpc_ready(&opts.rpc_host, opts.rpc_port, &mut child).await?;
+        wait_for_rpc_ready(rpc_probe_host(&opts.rpc_bind), opts.rpc_port, &mut child).await?;
         rpc_child = Some(child);
     }
 
@@ -148,6 +158,7 @@ pub async fn run(opts: HelperOpts) -> Result<()> {
                     while let Some(event) = node.next_event().await {
                         handle_net_event(event, &ui, &session).await;
                     }
+                    mark_coordinator_if_stale(&session, &ui).await;
                 }
             }
         }
@@ -329,7 +340,42 @@ async fn handle_net_event(event: NetworkEvent, ui: &UiHandle, session: &Shared) 
                 size_bytes: raw.len(),
             })
             .await;
+            if let Some(beat) = CoordinatorBeat::decode(&raw) {
+                let mut s = session.write().await;
+                let was_offline = s.coordinator_offline;
+                s.record_coordinator(beat.peer_id);
+                drop(s);
+                if was_offline {
+                    ui.push(MeshEvent::Custom {
+                        label: "COORD".to_string(),
+                        detail: "coordinator heartbeat restored".into(),
+                    })
+                    .await;
+                }
+            }
         }
         _ => {}
+    }
+}
+
+/// Helpers cannot rely on `connected_peers` (gossip relay often shows 0).
+/// Coordinator heartbeats are the source of truth once one has been seen.
+async fn mark_coordinator_if_stale(session: &Shared, ui: &UiHandle) {
+    let mut s = session.write().await;
+    let Some(seen) = s.last_coordinator else {
+        return;
+    };
+    if seen.elapsed() >= STALE_AFTER && !s.coordinator_offline {
+        s.coordinator_offline = true;
+        drop(s);
+        println!(
+            "coordinator offline (no heartbeat for {}s)",
+            STALE_AFTER.as_secs()
+        );
+        ui.push(MeshEvent::Custom {
+            label: "COORD".to_string(),
+            detail: "coordinator offline — generation is not offered on helpers".into(),
+        })
+        .await;
     }
 }

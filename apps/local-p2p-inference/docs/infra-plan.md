@@ -89,6 +89,8 @@ Env vars used by scripts (`MODEL`, `LLAMA_BIN_DIR`, `INTERACTIVE`, …) keep wor
 
 Each new flag lands in `docs/cli.md` in the **same step** as the code.
 
+Implementation of steps 6–14 landed together on this branch. `demo.sh` / `three-node-scenario.sh` pass `--split always` because the binary default is now `auto`. Step 14 household hardware proof is documented as a skip in [`bench.md`](bench.md).
+
 ## Steps
 
 Each step is small. Refactors that only move code still get a test or a script smoke check.

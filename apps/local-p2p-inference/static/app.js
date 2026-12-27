@@ -287,7 +287,9 @@
     let hint = "";
     if (s.local_only) {
       hint =
-        "Model loaded without --rpc. This is local-only — not a pooled run. Find helpers, then reload.";
+        s.use_split === false
+          ? "This run is local-only (" + (s.split_mode || "auto") + "). Helpers are not used."
+          : "Model loaded without --rpc. This is local-only — not a pooled run. Find helpers, then reload.";
     } else if ((s.missing_endpoints || []).length > 0) {
       hint =
         "One or more helpers used at load time are no longer announcing. Reload when the pool is healthy again.";
@@ -554,10 +556,14 @@
       pulse.className = "pulse warn";
       headline = "Joining the network…";
       sub = "Waiting for the gossip mesh to form before announcing. This usually takes a few seconds after a peer connects.";
-    } else if (peers === 0) {
+    } else if (s.coordinator_offline) {
+      pulse.className = "pulse bad";
+      headline = "Coordinator offline";
+      sub = "The main node stopped sending heartbeats. This helper does not run prompts. Restart the coordinator, then leave this helper running.";
+    } else if (peers === 0 && !s.coordinator_peer_id) {
       pulse.className = "pulse warn";
       headline = "Ready, waiting for a coordinator";
-      sub = "No peers connected yet. A coordinator can find this machine from its Peers tab, or dial it directly.";
+      sub = "No coordinator heartbeat yet. A coordinator can find this machine from its Peers tab, or dial it directly.";
     } else {
       pulse.className = "pulse";
       headline = "Lending compute to the pool";
@@ -582,6 +588,12 @@
       ? `every ${s.announce_every_secs}s · last ${ago(s.last_announce_secs)}`
       : "not yet (mesh forming)";
     $("helper-peers").textContent = String(peers);
+    const coord = $("helper-coord");
+    if (coord) {
+      if (s.coordinator_offline) coord.textContent = "offline";
+      else if (s.coordinator_peer_id) coord.textContent = "heartbeat ok";
+      else coord.textContent = "not seen yet";
+    }
   }
 
   // ------------------------------------------------------------ wiring

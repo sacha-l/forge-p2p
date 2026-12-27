@@ -34,6 +34,8 @@ pub struct InferenceCommand {
     pub prompt: String,
     pub n_predict: i32,
     pub ctx_size: u32,
+    /// llama.cpp `-ngl` (layers offloaded onto GPU and/or RPC devices).
+    pub ngl: u32,
 }
 
 impl InferenceCommand {
@@ -67,9 +69,9 @@ impl InferenceCommand {
         if !self.rpc_endpoints.is_empty() {
             parts.push("--rpc".into());
             parts.push(format!("{:?}", self.rpc_endpoints.join(",")));
-            parts.push("-ngl".into());
-            parts.push("99".into());
         }
+        parts.push("-ngl".into());
+        parts.push(self.ngl.to_string());
         parts.push("-p".into());
         parts.push(format!("{:?}", self.prompt));
         parts.push("-n".into());
@@ -85,17 +87,15 @@ impl InferenceCommand {
     ///
     /// Newer llama.cpp `llama-cli` is conversational by default; `--single-turn`
     /// makes `-p` run once and exit (needed for `demo.sh` / `--spawn`).
-    /// When helpers are present, `-ngl 99` asks llama.cpp to place layers on
-    /// RPC devices instead of keeping everything on the local CPU.
+    /// `-ngl` asks llama.cpp to place layers on GPU and/or RPC devices.
+    /// `--rpc` is omitted when `rpc_endpoints` is empty (`--split never`).
     pub fn to_command(&self) -> Command {
         let mut cmd = Command::new(self.binary_path());
         cmd.arg("-m").arg(&self.model);
         if !self.rpc_endpoints.is_empty() {
-            cmd.arg("--rpc")
-                .arg(self.rpc_endpoints.join(","))
-                .arg("-ngl")
-                .arg("99");
+            cmd.arg("--rpc").arg(self.rpc_endpoints.join(","));
         }
+        cmd.arg("-ngl").arg(self.ngl.to_string());
         cmd.arg("-p")
             .arg(&self.prompt)
             .arg("-n")
@@ -125,7 +125,7 @@ impl InferenceCommand {
         // `-lv 4` makes llama.cpp print the device list and the per-device
         // `model buffer size` lines the UI uses to show the layer split.
         cmd.arg("-ngl")
-            .arg("99")
+            .arg(self.ngl.to_string())
             .arg("-lv")
             .arg("4")
             .arg("-c")
@@ -165,10 +165,22 @@ pub fn rpc_server_binary(bin_dir: Option<&Path>) -> PathBuf {
 }
 
 /// Build the helper-side `ggml-rpc-server` / `rpc-server` command.
-pub fn rpc_server_command(bin_dir: Option<&Path>, host: &str, port: u16) -> Command {
+///
+/// `bind` is the listen address (`--rpc-bind`). It is independent of the
+/// host announced to the mesh (`--rpc-host`).
+pub fn rpc_server_command(bin_dir: Option<&Path>, bind: &str, port: u16) -> Command {
     let mut cmd = Command::new(rpc_server_binary(bin_dir));
-    cmd.arg("-H").arg(host).arg("-p").arg(port.to_string());
+    cmd.arg("-H").arg(bind).arg("-p").arg(port.to_string());
     cmd
+}
+
+/// Address used to probe a just-spawned RPC worker. `0.0.0.0` is probed on loopback.
+pub fn rpc_probe_host(bind: &str) -> &str {
+    if bind == "0.0.0.0" || bind == "::" || bind == "[::]" {
+        "127.0.0.1"
+    } else {
+        bind
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +217,7 @@ mod tests {
             prompt: "hi".into(),
             n_predict: 16,
             ctx_size: 512,
+            ngl: 99,
         };
         let display = cmd.display();
         assert!(display.contains("--rpc"));
@@ -238,6 +251,7 @@ mod tests {
             prompt: String::new(),
             n_predict: 0,
             ctx_size: 2048,
+            ngl: 99,
         };
         let c = cmd.to_server_command(9081);
         assert_eq!(c.get_program(), "/opt/llama/bin/llama-server");
@@ -254,5 +268,39 @@ mod tests {
             !args.iter().any(|a| a == "-p"),
             "server takes prompts over HTTP"
         );
+    }
+
+    #[test]
+    fn split_never_omits_rpc() {
+        let cmd = InferenceCommand {
+            bin_dir: None,
+            binary: LlamaBinary::Cli,
+            model: PathBuf::from("tiny.gguf"),
+            rpc_endpoints: vec![],
+            prompt: "hi".into(),
+            n_predict: 8,
+            ctx_size: 512,
+            ngl: 40,
+        };
+        let args: Vec<String> = cmd
+            .to_command()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.iter().any(|a| a == "--rpc"));
+        assert!(args.windows(2).any(|w| w[0] == "-ngl" && w[1] == "40"));
+        assert!(!cmd.display().contains("--rpc"));
+    }
+
+    #[test]
+    fn rpc_server_binds_listen_address_not_announce_host() {
+        let cmd = rpc_server_command(None, "127.0.0.1", 50152);
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args, vec!["-H", "127.0.0.1", "-p", "50152"]);
+        assert_eq!(rpc_probe_host("0.0.0.0"), "127.0.0.1");
+        assert_eq!(rpc_probe_host("127.0.0.1"), "127.0.0.1");
     }
 }

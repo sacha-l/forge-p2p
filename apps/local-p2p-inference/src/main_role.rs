@@ -14,12 +14,14 @@ use swarm_nl::core::{AppData, Core, NetworkEvent};
 use swarm_nl::PeerId;
 use tokio::sync::mpsc;
 
+use crate::allowlist::peer_allowed;
 use crate::api::{self, ApiState};
 use crate::command::{InferenceCommand, LlamaBinary};
 use crate::engine::{self, EngineCmd, EngineConfig};
 use crate::node::{build_node, drain_listen_info, shutdown_signal};
-use crate::protocol::{HelperAnnounce, TOPIC};
+use crate::protocol::{CoordinatorBeat, HelperAnnounce, TOPIC};
 use crate::session::{SessionState, Shared};
+use crate::split::SplitMode;
 
 /// CLI knobs for the main coordinator / inference process.
 pub struct MainOpts {
@@ -31,6 +33,8 @@ pub struct MainOpts {
     pub n_predict: i32,
     pub ctx_size: u32,
     pub wait_for_helpers: usize,
+    /// True when the user passed `--wait-for-helpers` on the command line.
+    pub wait_for_helpers_explicit: bool,
     pub discovery_timeout: Duration,
     pub spawn: bool,
     pub llama_bin_dir: Option<PathBuf>,
@@ -44,6 +48,14 @@ pub struct MainOpts {
     pub interactive: bool,
     /// Localhost port for the managed llama-server (interactive only).
     pub engine_port: u16,
+    pub split: SplitMode,
+    /// Resolved after the fit check (`auto`) or from `--split always|never`.
+    pub use_split: bool,
+    pub ngl: u32,
+    /// When true, this run stayed local because the model fits / `--split never`.
+    pub ngl_when_local: bool,
+    /// Empty = admit every helper (trusted LAN default).
+    pub allow_peer: Vec<String>,
 }
 
 /// Run main: discover helpers, then print or spawn inference.
@@ -62,15 +74,32 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         println!("Listen:  {a}");
     }
     println!("Model:   {}", opts.model.display());
-    println!("UI:      http://127.0.0.1:{}", opts.ui_port);
     println!(
-        "Waiting for {} helper announce(s) (timeout {}s)…",
-        opts.wait_for_helpers,
-        opts.discovery_timeout.as_secs()
+        "Split:   {} (use_split={}, wait_for_helpers={})",
+        opts.split, opts.use_split, opts.wait_for_helpers
     );
+    println!("ngl:     {}", opts.ngl);
+    if opts.ngl_when_local {
+        println!("Placement: local layers use -ngl {} (no --rpc).", opts.ngl);
+    }
+    println!("UI:      http://127.0.0.1:{}", opts.ui_port);
+    if opts.wait_for_helpers == 0 {
+        println!("Local-only: not waiting for helper announces.");
+    } else {
+        println!(
+            "Waiting for {} helper announce(s) (timeout {}s)…",
+            opts.wait_for_helpers,
+            opts.discovery_timeout.as_secs()
+        );
+    }
 
-    let session =
-        SessionState::new_main(opts.model.clone(), opts.wait_for_helpers, opts.interactive);
+    let session = SessionState::new_main(
+        opts.model.clone(),
+        opts.wait_for_helpers,
+        opts.interactive,
+        opts.split,
+        opts.use_split,
+    );
     let (engine_tx, engine_rx) = if opts.interactive {
         let (tx, rx) = mpsc::channel::<EngineCmd>(8);
         (Some(tx), Some(rx))
@@ -126,14 +155,29 @@ pub async fn run(opts: MainOpts) -> Result<()> {
             model: opts.model.clone(),
             ctx_size: opts.ctx_size,
             port: opts.engine_port,
+            ngl: opts.ngl,
         };
         tokio::spawn(engine::supervise(cfg, session.clone(), ui.clone(), rx));
-        return run_interactive(node, ui, session, tx, dial_rx, opts.wait_for_helpers).await;
+        return run_interactive(
+            node,
+            ui,
+            session,
+            tx,
+            dial_rx,
+            InteractiveCfg {
+                wait_for_helpers: opts.wait_for_helpers,
+                peer_id,
+                allow_peer: opts.allow_peer,
+            },
+        )
+        .await;
     }
 
     let mut helpers: HashMap<String, HelperAnnounce> = HashMap::new();
     let deadline = Instant::now() + opts.discovery_timeout;
     let mut last_rejoin = Instant::now();
+    let mut last_beat = Instant::now() - Duration::from_secs(10);
+    let beat = CoordinatorBeat::new(peer_id.clone());
 
     while helpers.len() < opts.wait_for_helpers && Instant::now() < deadline {
         tokio::select! {
@@ -152,8 +196,16 @@ pub async fn run(opts: MainOpts) -> Result<()> {
                         .await;
                     last_rejoin = Instant::now();
                 }
+                if last_beat.elapsed() > Duration::from_secs(3) {
+                    let _ = broadcast_beat(&mut node, &beat).await;
+                    last_beat = Instant::now();
+                }
                 while let Some(event) = node.next_event().await {
                     if let Some(a) = handle_net_event(event, &ui, &session).await {
+                        if !peer_allowed(&a.peer_id, &opts.allow_peer) {
+                            tracing::info!(peer = %a.peer_id, "ignored helper announce (not on allowlist)");
+                            continue;
+                        }
                         if record_helper(&session, &ui, a.clone()).await {
                             helpers.insert(a.peer_id.clone(), a);
                         }
@@ -163,16 +215,28 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         }
     }
 
-    if helpers.is_empty() {
+    if opts.wait_for_helpers > 0 && helpers.is_empty() {
         return Err(anyhow!(
             "no helper RPC announces received within {:?}",
             opts.discovery_timeout
         ));
     }
+    if opts.use_split && helpers.len() < opts.wait_for_helpers {
+        return Err(anyhow!(
+            "needed {} helper(s) for --split {}, got {}",
+            opts.wait_for_helpers,
+            opts.split,
+            helpers.len()
+        ));
+    }
 
     let mut announces: Vec<HelperAnnounce> = helpers.into_values().collect();
     announces.sort_by(|a, b| a.peer_id.cmp(&b.peer_id));
-    let endpoints = InferenceCommand::endpoints_from(&announces);
+    let endpoints = if opts.use_split {
+        InferenceCommand::endpoints_from(&announces)
+    } else {
+        Vec::new()
+    };
 
     let inf = InferenceCommand {
         bin_dir: opts.llama_bin_dir.clone(),
@@ -182,6 +246,7 @@ pub async fn run(opts: MainOpts) -> Result<()> {
         prompt: opts.prompt.clone(),
         n_predict: opts.n_predict,
         ctx_size: opts.ctx_size,
+        ngl: opts.ngl,
     };
 
     println!("--- llama.cpp command ---");
@@ -190,7 +255,11 @@ pub async fn run(opts: MainOpts) -> Result<()> {
 
     ui.push(MeshEvent::Custom {
         label: "INFER".to_string(),
-        detail: format!("--rpc {}", endpoints.join(",")),
+        detail: if endpoints.is_empty() {
+            "LOCAL ONLY — llama-cli without --rpc".into()
+        } else {
+            format!("--rpc {}", endpoints.join(","))
+        },
     })
     .await;
 
@@ -217,7 +286,7 @@ pub async fn run(opts: MainOpts) -> Result<()> {
     let stderr = String::from_utf8_lossy(&output.stderr);
     // llama-cli often continues on local CPU if --rpc is unreachable; treat that
     // as failure for this demo so we don't claim a split-inference win.
-    if stderr.contains("Failed to connect") {
+    if !endpoints.is_empty() && stderr.contains("Failed to connect") {
         eprint!("{stderr}");
         return Err(anyhow!(
             "llama-cli could not reach --rpc {}; refusing local-only fallback",
@@ -250,6 +319,12 @@ pub async fn run(opts: MainOpts) -> Result<()> {
     Ok(())
 }
 
+struct InteractiveCfg {
+    wait_for_helpers: usize,
+    peer_id: String,
+    allow_peer: Vec<String>,
+}
+
 /// Interactive session: keep discovering, auto-load the model once enough
 /// helpers are live, and serve prompts from the app panel until Ctrl-C.
 async fn run_interactive(
@@ -258,11 +333,19 @@ async fn run_interactive(
     session: Shared,
     engine_tx: mpsc::Sender<EngineCmd>,
     mut dial_rx: mpsc::Receiver<DialRequest>,
-    wait_for_helpers: usize,
+    cfg: InteractiveCfg,
 ) -> Result<()> {
-    println!("Interactive mode: the model loads once {wait_for_helpers} helper(s) are live.");
+    let wait_for_helpers = cfg.wait_for_helpers;
+    let allow_peer = cfg.allow_peer;
+    if wait_for_helpers == 0 {
+        println!("Interactive mode: local-only — loading the model on this machine.");
+    } else {
+        println!("Interactive mode: the model loads once {wait_for_helpers} helper(s) are live.");
+    }
     let mut last_rejoin = Instant::now();
+    let mut last_beat = Instant::now() - Duration::from_secs(10);
     let mut auto_started = false;
+    let beat = CoordinatorBeat::new(cfg.peer_id);
     let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     loop {
@@ -283,8 +366,16 @@ async fn run_interactive(
                         .await;
                     last_rejoin = Instant::now();
                 }
+                if last_beat.elapsed() > Duration::from_secs(3) {
+                    let _ = broadcast_beat(&mut node, &beat).await;
+                    last_beat = Instant::now();
+                }
                 while let Some(event) = node.next_event().await {
                     if let Some(a) = handle_net_event(event, &ui, &session).await {
+                        if !peer_allowed(&a.peer_id, &allow_peer) {
+                            tracing::info!(peer = %a.peer_id, "ignored helper announce (not on allowlist)");
+                            continue;
+                        }
                         record_helper(&session, &ui, a).await;
                     }
                 }
@@ -301,6 +392,15 @@ async fn run_interactive(
         }
     }
     Ok(())
+}
+
+async fn broadcast_beat(node: &mut Core, beat: &CoordinatorBeat) -> bool {
+    let bytes = beat.encode();
+    let req = AppData::GossipsubBroadcastMessage {
+        topic: TOPIC.to_string(),
+        message: vec![bytes],
+    };
+    node.query_network(req).await.is_ok()
 }
 
 /// Store an announce in the session; log + push a UI event the first time.

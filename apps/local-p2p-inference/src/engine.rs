@@ -35,6 +35,7 @@ pub struct EngineConfig {
     pub model: PathBuf,
     pub ctx_size: u32,
     pub port: u16,
+    pub ngl: u32,
 }
 
 /// Run the supervisor until `rx` closes. Kills llama-server on exit.
@@ -121,7 +122,7 @@ async fn start(
 ) -> Result<Child> {
     let (rpc, gen) = {
         let mut s = state.write().await;
-        let rpc = s.live_endpoints();
+        let rpc = s.rpc_endpoints_for_engine();
         s.engine_gen += 1;
         s.engine = EngineStatus::Loading;
         s.active_rpc = rpc.clone();
@@ -138,12 +139,12 @@ async fn start(
         prompt: String::new(),
         n_predict: 0,
         ctx_size: cfg.ctx_size,
+        ngl: cfg.ngl,
     };
     let detail = if rpc.is_empty() {
         // Surface loudly: llama.cpp would otherwise look identical to a pooled
         // run, and the UI must never claim helpers are in use when they are not.
-        "LOCAL ONLY — loading model on this machine (no live helpers in --rpc)"
-            .to_string()
+        "LOCAL ONLY — loading model on this machine (no live helpers in --rpc)".to_string()
     } else {
         format!(
             "loading model across {} machines (--rpc {})",
