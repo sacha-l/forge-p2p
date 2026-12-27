@@ -20,7 +20,9 @@ Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — working P2P apps on
 
 > **Branch note:** Use **`dev/local-p2p-inference`** (or a PR branch based on it). Repo **`main` is templates-only** — it does not contain this app.
 >
-> **Next stage:** mesh infra, split CLI, and per-feature docs — see [`docs/infra-plan.md`](docs/infra-plan.md), [`docs/cli.md`](docs/cli.md), [`docs/split.md`](docs/split.md).
+> **Infra:** mesh CLI, split policy, and security floor are on this branch — see [`docs/infra-plan.md`](docs/infra-plan.md), [`docs/cli.md`](docs/cli.md), [`docs/split.md`](docs/split.md).
+>
+> **Next idea:** household notes pool (retrieve scattered notes into context, then optional weight updates later) — [`docs/notes-pool-plan.md`](docs/notes-pool-plan.md).
 >
 > **Trust note:** llama.cpp RPC has **no authentication and no encryption**. Use **localhost or a trusted LAN only**. Never expose `ggml-rpc-server` to the public internet.
 
