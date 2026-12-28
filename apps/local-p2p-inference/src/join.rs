@@ -44,6 +44,29 @@ pub fn fill_main_defaults(opts: &mut MainOpts) -> Result<()> {
     if opts.llama_bin_dir.is_none() {
         opts.llama_bin_dir = Some(default_bin_dir());
     }
+    if opts.notes_demo {
+        opts.interactive = true;
+        if opts.notes_dir.is_none() {
+            opts.notes_dir = Some(crate::notes::fixture_notes_dir());
+        }
+        if opts.model.as_os_str() == "notes-demo" || opts.model.as_os_str().is_empty() {
+            opts.model = PathBuf::from("notes-demo");
+        } else if let Ok(resolved) = resolve_model_arg(&opts.model) {
+            opts.model = resolved;
+        }
+        opts.use_split = false;
+        opts.wait_for_helpers = wait_helpers_for(
+            false,
+            opts.wait_for_helpers,
+            opts.wait_for_helpers_explicit,
+        );
+        opts.ngl_when_local = true;
+        ensure_lan_password(opts)?;
+        return Ok(());
+    }
+    if opts.model.as_os_str() == "notes-demo" || opts.model.as_os_str().is_empty() {
+        anyhow::bail!("--model is required unless --notes-demo is set");
+    }
     opts.model = resolve_model_arg(&opts.model)?;
     let fits = crate::fit::model_fits_locally(&opts.model);
     let split = should_split(opts.split, fits);
@@ -52,6 +75,23 @@ pub fn fill_main_defaults(opts: &mut MainOpts) -> Result<()> {
         wait_helpers_for(split, opts.wait_for_helpers, opts.wait_for_helpers_explicit);
     if !split {
         opts.ngl_when_local = true;
+    }
+    ensure_lan_password(opts)?;
+    Ok(())
+}
+
+/// LAN UI binds must carry a password. Generate one when the user did not pass `--ui-password`.
+fn ensure_lan_password(opts: &mut MainOpts) -> Result<()> {
+    if crate::notes::is_loopback_bind(&opts.ui_bind) {
+        return Ok(());
+    }
+    if opts.ui_password.as_deref().unwrap_or("").is_empty() {
+        let token = crate::notes::random_token();
+        println!(
+            "LAN UI bind {}: generated --ui-password {token}",
+            opts.ui_bind
+        );
+        opts.ui_password = Some(token);
     }
     Ok(())
 }

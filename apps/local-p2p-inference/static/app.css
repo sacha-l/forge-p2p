@@ -681,6 +681,43 @@ textarea {
   gap: 0.8rem 1.2rem;
 }
 
+/* ---------- Notes pool ---------- */
+
+.notes-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.notes-list li {
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 0.45rem 0.6rem;
+}
+
+.notes-list .meta {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.notes-sub {
+  margin: 0.8rem 0 0;
+  font-size: 0.85rem;
+}
+
+#ui-password {
+  width: 12rem;
+  font: inherit;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
 /* ---------- Narrow iframes ---------- */
 
 @media (max-width: 620px) {

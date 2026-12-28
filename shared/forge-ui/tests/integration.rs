@@ -416,6 +416,57 @@ async fn dial_route_returns_503_when_app_did_not_wire_sender() {
     assert_eq!(res.status(), 503);
 }
 
+#[tokio::test]
+async fn server_starts_https_with_tls() {
+    let dir = std::env::temp_dir().join(format!("forge-ui-tls-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let cert = dir.join("cert.pem");
+    let key = dir.join("key.pem");
+    let status = std::process::Command::new("openssl")
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-keyout",
+            key.to_str().unwrap(),
+            "-out",
+            cert.to_str().unwrap(),
+            "-days",
+            "1",
+            "-nodes",
+            "-subj",
+            "/CN=localhost",
+        ])
+        .status()
+        .expect("openssl");
+    assert!(status.success(), "openssl should write a test certificate");
+
+    let _ui = ForgeUI::new()
+        .with_port(49034)
+        .with_app_name("TLS App")
+        .with_tls(&cert, &key)
+        .start()
+        .await
+        .expect("HTTPS server should start");
+
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .expect("client");
+    let res = timeout(
+        Duration::from_secs(5),
+        client.get("https://127.0.0.1:49034/config").send(),
+    )
+    .await
+    .expect("https request should not timeout")
+    .expect("https request");
+    assert!(res.status().is_success());
+    let body: serde_json::Value = res.json().await.expect("json");
+    assert_eq!(body["app_name"], "TLS App");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 async fn loop_until<F, Fut, T>(mut f: F, total: Duration) -> Option<T>
 where
     F: FnMut() -> Fut,

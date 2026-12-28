@@ -15,6 +15,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tracing = "0.1"
 mdns-sd = "0.11"
 if-addrs = "0.13"
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 
 [dev-dependencies]
 tokio-tungstenite = "0.21"

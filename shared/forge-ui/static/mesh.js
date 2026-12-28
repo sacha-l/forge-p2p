@@ -169,6 +169,17 @@
     });
   });
 
+  // Drop a password mistakenly placed in the address bar so it is not kept in history.
+  try {
+    const pageUrl = new URL(window.location.href);
+    if (pageUrl.searchParams.has("token")) {
+      pageUrl.searchParams.delete("token");
+      window.history.replaceState(null, "", pageUrl.pathname + pageUrl.search + pageUrl.hash);
+    }
+  } catch {
+    /* ignore */
+  }
+
   // --- WebSocket ---
   const statusDot = document.getElementById("status-dot");
   const statusText = document.getElementById("status-text");

@@ -11,12 +11,14 @@ pub mod join;
 pub mod main_role;
 pub mod models;
 pub mod node;
+pub mod notes;
 pub mod paths;
 pub mod preflight;
 pub mod protocol;
 pub mod session;
 pub mod split;
 pub mod tunnel;
+pub mod ui_tls;
 
 pub use command::{rpc_server_binary, rpc_server_command, InferenceCommand, LlamaBinary};
 pub use protocol::{CoordinatorBeat, HelperAnnounce, TOPIC};

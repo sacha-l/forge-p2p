@@ -63,6 +63,68 @@ pub enum Role {
         #[command(flatten)]
         flags: MainFlags,
     },
+    /// Household notes index: ingest, search, and sync OCR text to the coordinator.
+    Notes {
+        #[command(subcommand)]
+        cmd: NotesCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum NotesCmd {
+    /// Scan a folder into the local index.
+    Ingest {
+        /// Folder of `.txt` / `.md` / photos. First-level dirs are device names when `--household`.
+        #[arg(long)]
+        dir: PathBuf,
+        /// Device label stored with each note (`computer-a`, `phone`, …).
+        #[arg(long, default_value = "coordinator")]
+        device: String,
+        /// Index JSON path. Default: `.cache/notes-index.json`.
+        #[arg(long)]
+        index: Option<PathBuf>,
+        /// Treat first-level directories as device names.
+        #[arg(long)]
+        household: bool,
+    },
+    /// Print indexed notes.
+    List {
+        #[arg(long)]
+        index: Option<PathBuf>,
+    },
+    /// Keyword search over the local index.
+    Search {
+        #[arg(long)]
+        query: String,
+        #[arg(long)]
+        index: Option<PathBuf>,
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+    },
+    /// POST OCR records from a folder (or the local index) to a coordinator UI.
+    Sync {
+        /// Coordinator base URL, e.g. `http://127.0.0.1:8081`.
+        #[arg(long)]
+        to: String,
+        /// Folder to ingest before sending. Optional if `--index` already has records.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        #[arg(long, default_value = "laptop-b")]
+        device: String,
+        #[arg(long)]
+        index: Option<PathBuf>,
+        /// `X-Notes-Token` / Bearer token when the coordinator requires a password.
+        #[arg(long)]
+        token: Option<String>,
+        #[arg(long)]
+        household: bool,
+        /// PEM CA / self-signed cert to trust when `--to` is HTTPS.
+        #[arg(long)]
+        ca_cert: Option<PathBuf>,
+        /// Accept a self-signed coordinator certificate. Prefer `--ca-cert`.
+        #[arg(long)]
+        tls_insecure: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -77,6 +139,7 @@ pub enum ModelsCmd {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum JoinCmd {
     /// Helper with cache bin dir, spawn RPC, detect LAN announce address.
     Helper {
@@ -137,9 +200,9 @@ pub struct HelperFlags {
 
 #[derive(Parser, Debug, Clone)]
 pub struct MainFlags {
-    /// Path to a GGUF, or a catalog id such as `tiny`.
+    /// Path to a GGUF, or a catalog id such as `tiny`. Optional with `--notes-demo`.
     #[arg(long)]
-    pub model: PathBuf,
+    pub model: Option<PathBuf>,
 
     #[arg(long, default_value = "Say hello in one short sentence.")]
     pub prompt: String,
@@ -202,6 +265,37 @@ pub struct MainFlags {
     /// If set, only these helper PeerIds may enter the pool (repeatable).
     #[arg(long = "allow-peer")]
     pub allow_peer: Vec<String>,
+
+    /// Folder of household notes to retrieve into prompts.
+    #[arg(long)]
+    pub notes_dir: Option<PathBuf>,
+
+    /// Device label for `--notes-dir` ingest (ignored when the dir is a household tree).
+    #[arg(long, default_value = "coordinator")]
+    pub notes_device: String,
+
+    /// Answer from retrieved notes when llama.cpp is unavailable.
+    #[arg(long)]
+    pub notes_demo: bool,
+
+    /// forge-ui bind address. Default localhost. Use `0.0.0.0` so a phone can open the UI.
+    /// Non-loopback binds serve HTTPS and require a password.
+    #[arg(long, default_value = "127.0.0.1")]
+    pub ui_bind: String,
+
+    /// Password / token required for `/api/inference/*` and `/api/notes/*`.
+    /// Required (or auto-generated) when `--ui-bind` is not localhost.
+    /// Send it as `X-Notes-Token` or `Authorization: Bearer`, never in the URL.
+    #[arg(long)]
+    pub ui_password: Option<String>,
+
+    /// PEM certificate for UI HTTPS. Optional on LAN bind (a self-signed cert is generated).
+    #[arg(long)]
+    pub ui_tls_cert: Option<PathBuf>,
+
+    /// PEM private key for UI HTTPS. Must be set together with `--ui-tls-cert`.
+    #[arg(long)]
+    pub ui_tls_key: Option<PathBuf>,
 }
 
 impl HelperFlags {
@@ -231,7 +325,7 @@ impl MainFlags {
             tcp_port: self.tcp_port,
             udp_port: self.udp_port,
             ui_port,
-            model: self.model,
+            model: self.model.unwrap_or_else(|| PathBuf::from("notes-demo")),
             prompt: self.prompt,
             n_predict: self.n_predict,
             ctx_size: self.ctx_size,
@@ -253,6 +347,13 @@ impl MainFlags {
             ngl: self.ngl,
             ngl_when_local: false,
             allow_peer: self.allow_peer,
+            notes_dir: self.notes_dir,
+            notes_device: self.notes_device,
+            notes_demo: self.notes_demo,
+            ui_bind: self.ui_bind,
+            ui_password: self.ui_password,
+            ui_tls_cert: self.ui_tls_cert,
+            ui_tls_key: self.ui_tls_key,
         }
     }
 }
@@ -312,5 +413,34 @@ mod tests {
             Role::Main { flags } => assert_eq!(flags.split, SplitMode::Always),
             _ => panic!("expected main"),
         }
+        let demo = Cli::try_parse_from([
+            "local-p2p-inference",
+            "main",
+            "--notes-demo",
+            "--interactive",
+            "--ui-bind",
+            "0.0.0.0",
+            "--ui-password",
+            "demo",
+        ])
+        .expect("notes-demo without --model");
+        match demo.role {
+            Role::Main { flags } => {
+                assert!(flags.notes_demo);
+                assert!(flags.model.is_none());
+                assert_eq!(flags.ui_bind, "0.0.0.0");
+                assert_eq!(flags.ui_password.as_deref(), Some("demo"));
+            }
+            _ => panic!("expected main"),
+        }
+        let notes = Cli::try_parse_from([
+            "local-p2p-inference",
+            "notes",
+            "search",
+            "--query",
+            "tomatoes",
+        ])
+        .expect("notes search");
+        assert!(matches!(notes.role, Role::Notes { .. }));
     }
 }
