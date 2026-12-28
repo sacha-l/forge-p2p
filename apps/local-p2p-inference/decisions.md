@@ -1,5 +1,11 @@
 # local-p2p-inference — design decisions
 
+## Notes pool LAN auth (2026-12-28)
+
+- **Decision**: Non-loopback `--ui-bind` serves HTTPS with rustls. A self-signed cert is generated under `.cache/ui-tls/` unless `--ui-tls-cert` / `--ui-tls-key` are set. The UI password is compared in constant time after SHA-256, and only from `X-Notes-Token` or `Authorization`. Query-string tokens are rejected.
+- **Why**: A LAN password on plain HTTP is visible on the Wi-Fi. A password in the URL lands in browser history and logs. `==` can leak a matching prefix through timing.
+- **Extractive demo**: When no model is loaded, the panel banners **No language model loaded** and quoted answers start with `Quoted notes (no language model loaded)`.
+
 ## Notes pool — retrieve, do not train (2026-12-27)
 
 - **Decision**: First stage indexes OCR/text from household devices and prepends matching snippets to the prompt. No weight updates.

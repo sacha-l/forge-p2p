@@ -147,13 +147,8 @@ async fn require_ui_token(
         .headers()
         .get("x-notes-token")
         .and_then(|v| v.to_str().ok());
-    let query_tok = req.uri().query().and_then(|q| {
-        q.split('&').find_map(|pair| {
-            let (k, v) = pair.split_once('=')?;
-            (k == "token").then_some(v)
-        })
-    });
-    if token_ok(expected, auth, tok.or(query_tok)) {
+    // Headers only. A `?token=` query would land in history, Referer, and logs.
+    if token_ok(expected, auth, tok) {
         next.run(req).await
     } else {
         (StatusCode::UNAUTHORIZED, "notes token required").into_response()
@@ -180,6 +175,14 @@ async fn status_handler(State(state): State<Arc<ApiState>>) -> Json<Value> {
                 obj.insert("model".into(), json!("notes-demo"));
             }
         }
+        let engine_ready = obj
+            .get("engine")
+            .and_then(|e| e.get("state"))
+            .and_then(|s| s.as_str())
+            == Some("ready");
+        let notes_extractive =
+            state.notes_demo && (state.engine_tx.is_none() || !engine_ready);
+        obj.insert("notes_extractive".into(), json!(notes_extractive));
     }
     Json(snap)
 }
@@ -594,6 +597,27 @@ mod tests {
             text.contains("12 April") && text.contains("laptop-b"),
             "extractive answer should cite the laptop-b garden note: {text}"
         );
+        assert!(
+            text.contains("no language model"),
+            "extractive SSE must say no model was loaded: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn query_string_token_is_rejected() {
+        let app = router(demo_state(Some("secret".into())));
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/inference/generate?token=secret")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"prompt":"tomatoes"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

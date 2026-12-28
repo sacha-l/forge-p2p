@@ -53,6 +53,18 @@
     }
   }
 
+  function stripTokenFromUrl() {
+    try {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has("token")) return;
+      url.searchParams.delete("token");
+      const next = url.pathname + url.search + url.hash;
+      window.history.replaceState(null, "", next);
+    } catch {
+      /* ignore */
+    }
+  }
+
   function authHeaders(extra) {
     const headers = Object.assign({}, extra || {});
     const tok = notesToken();
@@ -142,10 +154,14 @@
     $("view-helper").hidden = true;
     $("role-badge").textContent = "Coordinator";
     $("title").textContent = s.notes_demo ? "Household notes pool" : "Local inference pool";
-    $("lede").textContent = s.notes_demo
-      ? "Ask about facts scattered across computer A, laptop B, and a phone. Matching notes are retrieved first."
-      : "Type a prompt here. It runs on one model split across the machines below, all on your own network.";
+    $("lede").textContent = s.notes_extractive
+      ? "No language model is loaded. Matching notes are quoted so you can test the pool."
+      : s.notes_demo
+        ? "Ask about facts scattered across computer A, laptop B, and a phone. Retrieved notes go to the loaded model."
+        : "Type a prompt here. It runs on one model split across the machines below, all on your own network.";
     $("oneshot-note").hidden = s.interactive || s.notes_demo;
+    const extractiveBanner = $("extractive-banner");
+    if (extractiveBanner) extractiveBanner.hidden = !s.notes_extractive;
 
     renderStepper(s);
     renderEngineError(s);
@@ -160,9 +176,11 @@
     const count = s.notes_count || 0;
     card.hidden = count === 0 && !s.notes_demo;
     $("notes-count").textContent = `${count} note${count === 1 ? "" : "s"}`;
-    $("notes-hint").textContent = s.notes_demo
-      ? "Notes demo: answers quote matching notes. No language model is required."
-      : "Matching notes are retrieved into the prompt. Weights are not updated.";
+    $("notes-hint").textContent = s.notes_extractive
+      ? "No language model is loaded. Answers quote matching notes; they are not model generations."
+      : s.notes_demo
+        ? "Matching notes are retrieved into the prompt for the loaded model. Weights are not updated."
+        : "Matching notes are retrieved into the prompt. Weights are not updated.";
     const list = $("notes-list");
     list.replaceChildren(
       ...notesList.map((n) =>
@@ -369,8 +387,10 @@
     }
 
     let hint = "";
-    if (s.notes_demo) {
-      hint = "Notes demo answers from retrieved household notes. Helpers are optional.";
+    if (s.notes_extractive) {
+      hint = "No language model is loaded. This panel quotes retrieved notes. Helpers are optional.";
+    } else if (s.notes_demo) {
+      hint = "Notes are retrieved into the loaded model. Helpers are optional.";
     } else if (s.local_only) {
       hint =
         s.use_split === false
@@ -583,7 +603,7 @@
           "div",
           { class: "wide" + (localOnly ? " warn" : "") },
           extractive
-            ? "Notes demo: answer quoted from retrieved household notes. No language model was loaded."
+            ? "Quoted notes only. No language model was loaded, so this is not a model answer."
             : localOnly
               ? "Local-only run: no helper RPC endpoints were in the loaded model. Not a pooled split."
               : "No cloud API called. Computed only by the machines listed, over your local network."
@@ -742,6 +762,8 @@
       /* next poll */
     }
   });
+
+  stripTokenFromUrl();
 
   if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
     const kbd = document.querySelector("#run-btn kbd");

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Household notes-pool demo. Works without llama.cpp: answers are extractive
-# quotes from fixture notes on computer-a, laptop-b, and phone.
+# Household notes-pool demo.
+# If llama.cpp and tiny.gguf are present, answers come from the loaded model
+# with retrieved notes in the prompt. Otherwise answers are extractive quotes
+# and the UI says no language model is loaded.
 #
 #   ./scripts/notes-demo.sh
 #   → http://127.0.0.1:8081
@@ -57,18 +59,34 @@ args=(
 if [[ -n "$UI_PASSWORD" ]]; then
   args+=(--ui-password "$UI_PASSWORD")
 fi
+MODEL_PATH="${MODEL:-$LPI_MODEL}"
+LLAMA_SERVER="${LLAMA_BIN_DIR:-$LPI_BIN_DIR}/llama-server"
+if [[ -f "$MODEL_PATH" && -x "$LLAMA_SERVER" ]]; then
+  args+=(--model "$MODEL_PATH" --llama-bin-dir "$(dirname "$LLAMA_SERVER")")
+  log "using model $MODEL_PATH"
+else
+  log "llama.cpp or tiny.gguf missing — extractive quotes only (no language model)"
+fi
 
 log "starting coordinator"
 "$BIN" "${args[@]}" &
 MAIN_PID=$!
+
+scheme=http
+curl_tls=()
+if [[ "$UI_BIND" != "127.0.0.1" && "$UI_BIND" != "localhost" && "$UI_BIND" != "::1" ]]; then
+  scheme=https
+  curl_tls=(-k)
+fi
+base="${scheme}://127.0.0.1:${UI_PORT}"
 
 auth=()
 if [[ -n "$UI_PASSWORD" ]]; then
   auth=(-H "X-Notes-Token: $UI_PASSWORD")
 fi
 
-for _ in $(seq 1 40); do
-  if curl -sf "${auth[@]}" "http://127.0.0.1:${UI_PORT}/api/inference/status" >/dev/null; then
+for _ in $(seq 1 80); do
+  if curl -sf "${curl_tls[@]}" "${auth[@]}" "${base}/api/inference/status" >/dev/null; then
     break
   fi
   if ! kill -0 "$MAIN_PID" 2>/dev/null; then
@@ -77,12 +95,12 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 
-curl -sf "${auth[@]}" "http://127.0.0.1:${UI_PORT}/api/inference/status" >/dev/null \
+curl -sf "${curl_tls[@]}" "${auth[@]}" "${base}/api/inference/status" >/dev/null \
   || die "UI did not become ready on port $UI_PORT"
 
 log "asking: When were the tomatoes planted?"
 answer="$(
-  curl -sN "${auth[@]}" -X POST "http://127.0.0.1:${UI_PORT}/api/inference/generate" \
+  curl -sN "${curl_tls[@]}" "${auth[@]}" -X POST "${base}/api/inference/generate" \
     -H 'content-type: application/json' \
     -d '{"prompt":"When were the tomatoes planted?"}'
 )"
@@ -91,20 +109,21 @@ echo "$answer" | grep -q "12 April" || die "answer did not cite the laptop-b gar
 echo "$answer" | grep -q "laptop-b" || die "answer did not name laptop-b"
 
 log "syncing a laptop-b extra note over HTTP"
-curl -sf "${auth[@]}" -X POST "http://127.0.0.1:${UI_PORT}/api/notes/sync" \
+curl -sf "${curl_tls[@]}" "${auth[@]}" -X POST "${base}/api/notes/sync" \
   -H 'content-type: application/json' \
   -d '{"device":"laptop-b","records":[{"id":"laptop-b:shed.txt","device":"laptop-b","title":"shed","source":"shed.txt","text":"The shed code is 4419.","ingested_unix":3}]}' \
   >/dev/null
 shed="$(
-  curl -sN "${auth[@]}" -X POST "http://127.0.0.1:${UI_PORT}/api/inference/generate" \
+  curl -sN "${curl_tls[@]}" "${auth[@]}" -X POST "${base}/api/inference/generate" \
     -H 'content-type: application/json' \
     -d '{"prompt":"What is the shed code?"}'
 )"
 echo "$shed" | grep -q "4419" || die "synced laptop-b note was not searchable"
 
-log "UI: http://127.0.0.1:${UI_PORT}"
+log "UI: ${base}"
 if [[ "$UI_BIND" != "127.0.0.1" && "$UI_BIND" != "localhost" ]]; then
-  log "LAN bind $UI_BIND — open from a phone on the same network"
+  log "LAN bind $UI_BIND — HTTPS. Open from a phone on the same network"
+  log "type the password in the page form; do not put it in the URL"
   if [[ -n "$UI_PASSWORD" ]]; then
     log "password: $UI_PASSWORD"
   fi

@@ -63,6 +63,8 @@ pub struct ForgeUI {
     dial_tx: Option<mpsc::Sender<DialRequest>>,
     local_peer_id: Option<String>,
     discovery_port_range: (u16, u16),
+    /// When set, serve HTTPS with this PEM cert and key.
+    tls: Option<(PathBuf, PathBuf)>,
 }
 
 impl ForgeUI {
@@ -77,6 +79,7 @@ impl ForgeUI {
             dial_tx: None,
             local_peer_id: None,
             discovery_port_range: (8080, 8089),
+            tls: None,
         }
     }
 
@@ -87,9 +90,15 @@ impl ForgeUI {
     }
 
     /// Bind address for the web server. Default `127.0.0.1`.
-    /// Use `0.0.0.0` only with an app-level password so a phone can open the UI.
+    /// Use `0.0.0.0` only with TLS and an app-level password so a phone can open the UI.
     pub fn with_bind(mut self, host: &str) -> Self {
         self.bind_host = host.to_string();
+        self
+    }
+
+    /// Serve HTTPS with the given PEM certificate and private key.
+    pub fn with_tls(mut self, cert: impl Into<PathBuf>, key: impl Into<PathBuf>) -> Self {
+        self.tls = Some((cert.into(), key.into()));
         self
     }
 
@@ -165,16 +174,51 @@ impl ForgeUI {
 
         let router = server::build_router(state, self.app_static_dir, self.extra_routes);
         let addr = format!("{}:{}", self.bind_host, self.port);
-        let listener = tokio::net::TcpListener::bind(&addr)
-            .await
-            .with_context(|| format!("forge-ui: failed to bind {addr}"))?;
-
         let app_name = self.app_name.clone();
-        tokio::spawn(async move {
-            if let Err(e) = axum::serve(listener, router).await {
-                tracing::error!(error = ?e, app = %app_name, "forge-ui server exited with error");
-            }
-        });
+
+        if let Some((cert, key)) = self.tls {
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+            let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(&cert, &key)
+                .await
+                .with_context(|| {
+                    format!(
+                        "forge-ui: failed to load TLS cert {} / key {}",
+                        cert.display(),
+                        key.display()
+                    )
+                })?;
+            let sock: std::net::SocketAddr = addr
+                .parse()
+                .with_context(|| format!("forge-ui: invalid bind address {addr}"))?;
+            // Fail fast if the port is taken before the accept loop starts.
+            let probe = tokio::net::TcpListener::bind(sock)
+                .await
+                .with_context(|| format!("forge-ui: failed to bind {addr}"))?;
+            drop(probe);
+            let server_handle = axum_server::Handle::new();
+            let wait = server_handle.clone();
+            tokio::spawn(async move {
+                if let Err(e) = axum_server::bind_rustls(sock, tls)
+                    .handle(server_handle)
+                    .serve(router.into_make_service())
+                    .await
+                {
+                    tracing::error!(error = ?e, app = %app_name, "forge-ui HTTPS server exited with error");
+                }
+            });
+            wait.listening()
+                .await
+                .context("forge-ui: HTTPS server failed to start listening")?;
+        } else {
+            let listener = tokio::net::TcpListener::bind(&addr)
+                .await
+                .with_context(|| format!("forge-ui: failed to bind {addr}"))?;
+            tokio::spawn(async move {
+                if let Err(e) = axum::serve(listener, router).await {
+                    tracing::error!(error = ?e, app = %app_name, "forge-ui server exited with error");
+                }
+            });
+        }
 
         Ok(handle)
     }

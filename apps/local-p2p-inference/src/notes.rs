@@ -120,9 +120,10 @@ pub fn augment_prompt(query: &str, block: &str) -> String {
 /// Extractive answer when no language model is loaded (notes demo).
 pub fn extractive_answer(hits: &[NoteHit]) -> String {
     if hits.is_empty() {
-        return "No matching notes in the pool.".into();
+        return "No matching notes in the pool. No language model is loaded.".into();
     }
-    hits.iter()
+    let quotes = hits
+        .iter()
         .map(|h| {
             format!(
                 "From {} / {}:\n{}",
@@ -130,7 +131,10 @@ pub fn extractive_answer(hits: &[NoteHit]) -> String {
             )
         })
         .collect::<Vec<_>>()
-        .join("\n\n")
+        .join("\n\n");
+    format!(
+        "Quoted notes (no language model loaded):\n\n{quotes}"
+    )
 }
 
 /// Default fixture tree shipped with the app (`computer-a`, `laptop-b`, `phone`).
@@ -358,6 +362,19 @@ pub fn is_loopback_bind(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "::1" | "localhost")
 }
 
+fn notes_http_client(ca_cert: Option<&Path>, tls_insecure: bool) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder();
+    if let Some(path) = ca_cert {
+        let pem = fs::read(path).with_context(|| format!("read CA cert {}", path.display()))?;
+        let cert = reqwest::Certificate::from_pem(&pem).context("parse --ca-cert PEM")?;
+        builder = builder.add_root_certificate(cert);
+    }
+    if tls_insecure {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    builder.build().context("build notes sync HTTP client")
+}
+
 fn index_path(explicit: Option<PathBuf>) -> PathBuf {
     explicit.unwrap_or_else(default_index_path)
 }
@@ -413,6 +430,8 @@ pub async fn run_cli(cmd: crate::cli::NotesCmd) -> Result<()> {
             index,
             token,
             household,
+            ca_cert,
+            tls_insecure,
         } => {
             let path = index_path(index);
             let mut idx = NotesIndex::load(&path)?;
@@ -430,7 +449,8 @@ pub async fn run_cli(cmd: crate::cli::NotesCmd) -> Result<()> {
                 .filter(|r| r.device == device || household)
                 .collect();
             let url = format!("{}/api/notes/sync", to.trim_end_matches('/'));
-            let mut req = reqwest::Client::new().post(&url).json(&serde_json::json!({
+            let client = notes_http_client(ca_cert.as_deref(), tls_insecure)?;
+            let mut req = client.post(&url).json(&serde_json::json!({
                 "device": device,
                 "records": records,
             }));
@@ -449,21 +469,39 @@ pub async fn run_cli(cmd: crate::cli::NotesCmd) -> Result<()> {
     }
 }
 
+/// Compare secrets without leaking a matching prefix through early exit.
+///
+/// Both sides are hashed first so the compare always walks 32 bytes, even when
+/// the candidate and the expected token have different lengths.
+pub fn secret_eq(expected: &str, candidate: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    use subtle::ConstantTimeEq;
+    let left = Sha256::digest(expected.as_bytes());
+    let right = Sha256::digest(candidate.as_bytes());
+    bool::from(left.ct_eq(&right))
+}
+
 /// True when `Authorization: Bearer` or `X-Notes-Token` matches.
+///
+/// Query-string tokens are not accepted: they land in browser history and logs.
 pub fn token_ok(expected: &str, authorization: Option<&str>, header_token: Option<&str>) -> bool {
-    if let Some(h) = header_token {
-        if h == expected {
-            return true;
-        }
-    }
-    if let Some(a) = authorization {
-        let a = a.trim();
-        if let Some(rest) = a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer ")) {
-            return rest == expected;
-        }
-        return a == expected;
-    }
-    false
+    let header_match = header_token
+        .map(|h| secret_eq(expected, h))
+        .unwrap_or(false);
+    let auth_match = authorization
+        .map(|a| {
+            let a = a.trim();
+            if let Some(rest) = a
+                .strip_prefix("Bearer ")
+                .or_else(|| a.strip_prefix("bearer "))
+            {
+                secret_eq(expected, rest)
+            } else {
+                secret_eq(expected, a)
+            }
+        })
+        .unwrap_or(false);
+    header_match | auth_match
 }
 
 #[cfg(test)]
@@ -567,6 +605,10 @@ mod tests {
         assert!(token_ok("secret", None, Some("secret")));
         assert!(!token_ok("secret", Some("Bearer nope"), None));
         assert!(!token_ok("secret", None, None));
+        assert!(secret_eq("secret", "secret"));
+        assert!(!secret_eq("secret", "secreT"));
+        assert!(!secret_eq("secret", "secret-longer"));
+        assert!(!secret_eq("short", "much-longer-candidate"));
     }
 
     #[test]

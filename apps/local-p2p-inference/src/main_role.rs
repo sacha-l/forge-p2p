@@ -65,6 +65,10 @@ pub struct MainOpts {
     pub ui_bind: String,
     /// Token required for app APIs when set.
     pub ui_password: Option<String>,
+    /// Optional PEM cert for UI HTTPS.
+    pub ui_tls_cert: Option<PathBuf>,
+    /// Optional PEM key for UI HTTPS.
+    pub ui_tls_key: Option<PathBuf>,
 }
 
 /// Run main: discover helpers, then print or spawn inference.
@@ -91,15 +95,29 @@ pub async fn run(opts: MainOpts) -> Result<()> {
     if opts.ngl_when_local {
         println!("Placement: local layers use -ngl {} (no --rpc).", opts.ngl);
     }
-    println!("UI:      http://127.0.0.1:{}", opts.ui_port);
+    let ui_tls = crate::ui_tls::ensure_ui_tls(
+        &opts.ui_bind,
+        opts.ui_tls_cert.clone(),
+        opts.ui_tls_key.clone(),
+    )?;
+    let ui_scheme = if ui_tls.is_some() { "https" } else { "http" };
+    println!("UI:      {ui_scheme}://127.0.0.1:{}", opts.ui_port);
     if !crate::notes::is_loopback_bind(&opts.ui_bind) {
         let lan = crate::join::detect_lan_ip();
         println!(
-            "UI LAN:  http://{lan}:{}  (bind {})",
+            "UI LAN:  {ui_scheme}://{lan}:{}  (bind {})",
             opts.ui_port, opts.ui_bind
         );
+        if let Some(tls) = &ui_tls {
+            println!("UI TLS cert: {}", tls.cert.display());
+            if let Ok(fp) = crate::ui_tls::cert_fingerprint_sha256(&tls.cert) {
+                println!("UI TLS SHA-256: {fp}");
+            }
+            println!("LAN UI uses HTTPS. Accept the certificate warning, or trust the cert above.");
+        }
         if let Some(pw) = &opts.ui_password {
             println!("UI password / X-Notes-Token: {pw}");
+            println!("Enter the password in the page form. Do not put it in the URL.");
         }
     }
     if opts.notes_demo {
@@ -163,7 +181,7 @@ pub async fn run(opts: MainOpts) -> Result<()> {
 
     let (dial_tx, mut dial_rx) = mpsc::channel::<DialRequest>(64);
     let static_dir = format!("{}/static", env!("CARGO_MANIFEST_DIR"));
-    let ui = ForgeUI::new()
+    let mut ui_builder = ForgeUI::new()
         .with_port(opts.ui_port)
         .with_bind(&opts.ui_bind)
         .with_app_name("local-p2p-inference :: main")
@@ -174,9 +192,11 @@ pub async fn run(opts: MainOpts) -> Result<()> {
             opts.ui_port.saturating_add(1),
         )
         .with_routes(api::router(api_state.clone()))
-        .with_dial_sender(dial_tx)
-        .start()
-        .await?;
+        .with_dial_sender(dial_tx);
+    if let Some(tls) = ui_tls {
+        ui_builder = ui_builder.with_tls(tls.cert, tls.key);
+    }
+    let ui = ui_builder.start().await?;
     let _ = api_state.ui.set(ui.clone());
 
     ui.push(MeshEvent::NodeStarted {

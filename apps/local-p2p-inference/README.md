@@ -22,7 +22,7 @@ Part of [ForgeP2P](https://github.com/sacha-l/forge-p2p) — working P2P apps on
 >
 > **Infra:** mesh CLI, split policy, and security floor are on this branch — see [`docs/infra-plan.md`](docs/infra-plan.md), [`docs/cli.md`](docs/cli.md), [`docs/split.md`](docs/split.md).
 >
-> **Notes pool demo:** retrieve scattered household notes into a question — [`docs/notes-pool.md`](docs/notes-pool.md). Run `./scripts/notes-demo.sh` (works without llama.cpp).
+> **Notes pool demo:** retrieve scattered household notes into a question — [`docs/notes-pool.md`](docs/notes-pool.md). Run `./scripts/notes-demo.sh`. With llama.cpp and `tiny.gguf`, the model answers from the retrieved notes. Without them, the UI quotes notes and says no language model is loaded.
 >
 > **Trust note:** llama.cpp RPC has **no authentication and no encryption**. Use **localhost or a trusted LAN only**. Never expose `ggml-rpc-server` to the public internet.
 

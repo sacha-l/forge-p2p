@@ -118,6 +118,12 @@ pub enum NotesCmd {
         token: Option<String>,
         #[arg(long)]
         household: bool,
+        /// PEM CA / self-signed cert to trust when `--to` is HTTPS.
+        #[arg(long)]
+        ca_cert: Option<PathBuf>,
+        /// Accept a self-signed coordinator certificate. Prefer `--ca-cert`.
+        #[arg(long)]
+        tls_insecure: bool,
     },
 }
 
@@ -133,6 +139,7 @@ pub enum ModelsCmd {
 }
 
 #[derive(Subcommand, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum JoinCmd {
     /// Helper with cache bin dir, spawn RPC, detect LAN announce address.
     Helper {
@@ -272,13 +279,23 @@ pub struct MainFlags {
     pub notes_demo: bool,
 
     /// forge-ui bind address. Default localhost. Use `0.0.0.0` so a phone can open the UI.
+    /// Non-loopback binds serve HTTPS and require a password.
     #[arg(long, default_value = "127.0.0.1")]
     pub ui_bind: String,
 
     /// Password / token required for `/api/inference/*` and `/api/notes/*`.
     /// Required (or auto-generated) when `--ui-bind` is not localhost.
+    /// Send it as `X-Notes-Token` or `Authorization: Bearer`, never in the URL.
     #[arg(long)]
     pub ui_password: Option<String>,
+
+    /// PEM certificate for UI HTTPS. Optional on LAN bind (a self-signed cert is generated).
+    #[arg(long)]
+    pub ui_tls_cert: Option<PathBuf>,
+
+    /// PEM private key for UI HTTPS. Must be set together with `--ui-tls-cert`.
+    #[arg(long)]
+    pub ui_tls_key: Option<PathBuf>,
 }
 
 impl HelperFlags {
@@ -335,6 +352,8 @@ impl MainFlags {
             notes_demo: self.notes_demo,
             ui_bind: self.ui_bind,
             ui_password: self.ui_password,
+            ui_tls_cert: self.ui_tls_cert,
+            ui_tls_key: self.ui_tls_key,
         }
     }
 }

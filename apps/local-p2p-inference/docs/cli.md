@@ -60,8 +60,10 @@ Fails if the RPC binary is missing, the model is missing, a listed port is busy,
 | `--notes-dir DIR` | none (`fixtures/notes` with `--notes-demo`) | Folder to retrieve into prompts; first-level dirs are device names |
 | `--notes-device NAME` | `coordinator` | Label when `--notes-dir` is a flat folder |
 | `--notes-demo` | off | Interactive notes pool; extractive answers if llama.cpp is missing |
-| `--ui-bind ADDR` | `127.0.0.1` | forge-ui listen address. `0.0.0.0` needs a password |
-| `--ui-password TOKEN` | none | Required for app APIs when set. Auto-generated on LAN bind |
+| `--ui-bind ADDR` | `127.0.0.1` | forge-ui listen address. `0.0.0.0` needs a password and serves HTTPS |
+| `--ui-password TOKEN` | none | Required for app APIs when set. Auto-generated on LAN bind. Header only, never a URL query |
+| `--ui-tls-cert PATH` | none | PEM cert for UI HTTPS. LAN bind generates `.cache/ui-tls/` if omitted |
+| `--ui-tls-key PATH` | none | PEM key; required with `--ui-tls-cert` |
 | `--prompt` | `Say hello in one short sentence.` | One-shot prompt |
 | `--n-predict` | `32` | One-shot token cap |
 | `--ctx-size` | `512` | Context window (`4096` is typical for interactive paste) |
@@ -88,7 +90,7 @@ Fails if the RPC binary is missing, the model is missing, a listed port is busy,
 | `notes ingest` | `--dir` `--device` `--index` `--household` | Scan a folder into the JSON index |
 | `notes list` | `--index` | Print indexed notes |
 | `notes search` | `--query` `--index` `--limit` | Keyword search |
-| `notes sync` | `--to URL` `--dir` `--device` `--index` `--token` `--household` | POST records to a coordinator |
+| `notes sync` | `--to URL` `--dir` `--device` `--index` `--token` `--household` `--ca-cert` `--tls-insecure` | POST records to a coordinator |
 
 Default index: `.cache/notes-index.json`. Details: [notes-pool.md](notes-pool.md).
 

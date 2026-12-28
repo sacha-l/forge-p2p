@@ -20,7 +20,7 @@ cd apps/local-p2p-inference
 # ask: When were the tomatoes planted?
 ```
 
-The demo starts a coordinator with `--notes-demo`. If llama.cpp is missing, answers quote the matching notes. Helpers are not required.
+The demo starts a coordinator with `--notes-demo`. If llama.cpp and `tiny.gguf` are present, the loaded model answers from the retrieved notes. If llama.cpp is missing, answers quote the matching notes and the UI says **No language model loaded**. Helpers are not required.
 
 ## CLI
 
@@ -43,9 +43,19 @@ Default UI bind is localhost. A phone on the same Wi-Fi needs:
 UI_BIND=0.0.0.0 UI_PASSWORD=choose-a-token ./scripts/notes-demo.sh
 ```
 
-Then open `http://<coordinator-lan-ip>:8081` and enter the password. The token is also accepted as `X-Notes-Token` or `Authorization: Bearer`.
+Then open `https://<coordinator-lan-ip>:8081`, accept the self-signed certificate warning (or trust `.cache/ui-tls/cert.pem`), and type the password in the page form.
+
+LAN bind always serves HTTPS so the password and notes are encrypted on the Wi-Fi. The password is accepted only as `X-Notes-Token` or `Authorization: Bearer`. It is not accepted in the URL.
 
 LAN bind without `--ui-password` generates a token and prints it. Helper RPC is not exposed by this flag.
+
+For `notes sync` against the LAN HTTPS UI:
+
+```bash
+local-p2p-inference notes sync --to https://<coordinator-lan-ip>:8081 \
+  --dir fixtures/notes/laptop-b --device laptop-b \
+  --token "$UI_PASSWORD" --ca-cert .cache/ui-tls/cert.pem
+```
 
 ## Sync
 
